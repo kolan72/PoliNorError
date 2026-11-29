@@ -101,15 +101,17 @@ namespace PoliNorError
 
 		private TimeSpan GetRetryAfter(long now)
 		{
-			var ticksUntilWindowEnd = _windowStart + _windowDurationTicks - now;
+			var stopwatchTicksUntilWindowEnd = _windowStart + _windowDurationTicks - now;
 			
 			// Should not happen in normal operation, but be defensive
-			if (ticksUntilWindowEnd <= 0)
+			if (stopwatchTicksUntilWindowEnd <= 0)
 			{
 				return TimeSpan.Zero;
 			}
 			
-			return TimeSpan.FromSeconds(ticksUntilWindowEnd / (double)Stopwatch.Frequency);
+			// Convert Stopwatch ticks to TimeSpan ticks and use ceiling to avoid under-promising the wait time
+			var timeSpanTicks = stopwatchTicksUntilWindowEnd * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
+			return TimeSpan.FromTicks((long)Math.Ceiling(timeSpanTicks));
 		}
 	}
 }
