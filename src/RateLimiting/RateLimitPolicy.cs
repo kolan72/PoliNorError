@@ -117,10 +117,7 @@ namespace PoliNorError
 
 			if (!acquire.IsPermitted)
 			{
-				var rejectedResult = PolicyResult.ForSync();
-				rejectedResult.AddError(new RateLimitException(acquire.RetryAfter));
-				rejectedResult.SetFailedInner(PolicyResultFailedReason.ExecutionDenied);
-				rejectedResult.SetPolicyName(PolicyName);
+				var rejectedResult = PolicyResult.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
 				return HandlePolicyResult(rejectedResult, token);
 			}
 
@@ -175,10 +172,7 @@ namespace PoliNorError
 
 			if (!acquire.IsPermitted)
 			{
-				var rejectedResult = PolicyResult<T>.ForSync();
-				rejectedResult.AddError(new RateLimitException(acquire.RetryAfter));
-				rejectedResult.SetFailedInner(PolicyResultFailedReason.ExecutionDenied);
-				rejectedResult.SetPolicyName(PolicyName);
+				var rejectedResult = PolicyResult<T>.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
 				return HandlePolicyResult(rejectedResult, token);
 			}
 
@@ -233,10 +227,7 @@ namespace PoliNorError
 
 			if (!acquire.IsPermitted)
 			{
-				var rejectedResult = PolicyResult.InitByConfigureAwait(configureAwait);
-				rejectedResult.AddError(new RateLimitException(acquire.RetryAfter));
-				rejectedResult.SetFailedInner(PolicyResultFailedReason.ExecutionDenied);
-				rejectedResult.SetPolicyName(PolicyName);
+				var rejectedResult = PolicyResult.InitByConfigureAwait(configureAwait).WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
 				return await HandlePolicyResultAsync(rejectedResult, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
@@ -292,10 +283,7 @@ namespace PoliNorError
 
 			if (!acquire.IsPermitted)
 			{
-				var rejectedResult = PolicyResult<T>.InitByConfigureAwait(configureAwait);
-				rejectedResult.AddError(new RateLimitException(acquire.RetryAfter));
-				rejectedResult.SetFailedInner(PolicyResultFailedReason.ExecutionDenied);
-				rejectedResult.SetPolicyName(PolicyName);
+				var rejectedResult = PolicyResult<T>.InitByConfigureAwait(configureAwait).WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
 				return await HandlePolicyResultAsync(rejectedResult, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 

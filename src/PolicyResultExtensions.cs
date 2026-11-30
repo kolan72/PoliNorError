@@ -106,6 +106,13 @@ namespace PoliNorError
 			return retryResult.SetFailedWithError(NoDelegateException.ForPolicyName(policyName)).SetPolicyName(policyName);
 		}
 
+		internal static T WithRateLimitRejectionAndPolicyNameFrom<T>(this T rejectedResult, RateLimitResult acquire, string policyName) where T : PolicyResult
+		{
+			return rejectedResult
+				.SetFailedWithError(new RateLimitException(acquire.RetryAfter), PolicyResultFailedReason.ExecutionDenied)
+				.SetPolicyName(policyName);
+		}
+
 		internal async static Task<PolicyResult> HandleResultMisc(this PolicyResult policyRetryResult, IEnumerable<IHandlerRunner> handlerRunners, bool configureAwait, CancellationToken token)
 		{
 			var curRes = policyRetryResult;
