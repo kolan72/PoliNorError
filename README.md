@@ -526,6 +526,96 @@ With non-generic handling and only generic delegates present, no generic delegat
 Note that error processors for fallback policies run *before* calling fallback delegate. This lets you cancel before calling the fallback delegate if you need to, but if you want to get fallback faster, don't add long-running error processors.  
 `FallbackPolicy` can be customized of your implementation of `IFallbackProcessor` interface.  
 
+#### FallbackBehavior (since _version_ 2.25.0)
+The `FallbackBehavior<T>` class packages typed fallback delegates for a generic delegate into a single reusable object. It can hold a synchronous delegate, an asynchronous delegate, or both at once. Use the `Create(Func<CancellationToken, T>, Func<CancellationToken, Task<T>>)` overload to configure **both**: the `ExecutionMode` property (the `FallbackExecutionMode` flags) will then equal `FallbackExecutionMode.Sync | FallbackExecutionMode.Async`, and the policy picks the delegate matching the execution type of the handling method.  
+Register a behavior on a policy with the `WithFallbackBehavior` method - it adds or replaces the generic fallback delegates registered in the policy. A behavior created from a `null` delegate has `FallbackExecutionMode.None` and is ignored when registered.  
+You can also turn a behavior into a standalone policy with the `ToFallbackPolicy` method. For a fallback that does not depend on the original exception, use the value overloads - `Create(value)`, `CreateAsync(value)` and `CreateBoth(value)`.
+
+The most common use case is copying a file to the temporary directory when the primary destination is unavailable (for example, because of access rights or lack of disk space). `StreamReader` and `StreamWriter` are a good fit for this: they copy the file line by line, keeping memory usage low for large files, and both delegates observe cancellation between the reads and writes.
+
+The example below turns the behavior into a policy with a single `ToFallbackPolicy` call and then configures the errors that trigger the fallback fluently with `IncludeError`. The synchronous handling path uses `File.Copy`, which is genuinely synchronous. `File.Copy` has no asynchronous counterpart, so instead of blocking it in `Task.Run`, the asynchronous handling path copies the file with `FileStream.CopyToAsync`:
+
+```csharp
+var copyToTempBehavior = FallbackBehavior<string>.Create(
+	//The synchronous fallback delegate:
+	(ct) =>
+	{
+		var tempPath = Path.Combine(Path.GetTempPath(), Path.GetFileName(filePath));
+
+		using (var reader = new StreamReader(filePath))
+		using (var writer = new StreamWriter(tempPath, false))
+		{
+			string line;
+			while ((line = reader.ReadLine()) != null)
+			{
+				ct.ThrowIfCancellationRequested();
+				writer.WriteLine(line);
+			}
+		}
+
+		return tempPath;
+	},
+	//The asynchronous fallback delegate:
+	async (ct) =>
+	{
+		var tempPath = Path.Combine(Path.GetTempPath(), Path.GetFileName(filePath));
+
+		using (var reader = new StreamReader(filePath))
+		using (var writer = new StreamWriter(tempPath, false))
+		{
+			string line;
+			while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+			{
+				ct.ThrowIfCancellationRequested();
+				await writer.WriteLineAsync(line).ConfigureAwait(false);
+			}
+		}
+
+		return tempPath;
+	});
+
+//The behavior becomes a policy in one call:
+var policy = copyToTempBehavior.ToFallbackPolicy()
+	//The primary destination may be unavailable
+	//because of the access rights or lack of disk space:
+	.IncludeError<UnauthorizedAccessException>()
+	.IncludeError<IOException>();
+
+//Sync scenario - File.Copy is genuinely synchronous.
+//If it fails, the synchronous fallback delegate copies the file to the temp directory:
+var syncResult = policy.Handle(() =>
+{
+	File.Copy(filePath, destinationPath, true);
+	return destinationPath;
+});
+
+//Async scenario - File.Copy has no asynchronous counterpart, so the copy is done
+//with FileStream.CopyToAsync instead of Task.Run(() => File.Copy(...)).
+//If it fails, the asynchronous fallback delegate copies the file to the temp directory:
+var asyncResult = await policy.HandleAsync(async (ct) =>
+{
+	using (var source = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous))
+	using (var destination = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
+	{
+		await source.CopyToAsync(destination, 4096, ct).ConfigureAwait(false);
+	}
+
+	return destinationPath;
+});
+
+//IsPolicySuccess is true only when at least one error occurred and the policy
+//recovered from it - in other words, only when the fallback was triggered:
+if (syncResult.IsPolicySuccess)
+{
+	logger.Warning("Sync: the primary destination is unavailable, the file was copied to {Path}.", syncResult.Result);
+}
+
+if (asyncResult.IsPolicySuccess)
+{
+	logger.Warning("Async: the primary destination is unavailable, the file was copied to {Path}.", asyncResult.Result);
+}
+```
+
 ### Retry-Then-Fallback
 The **Retry-Then-Fallback** pattern retries an operation first and, if retries fail or a specific error occurs, uses a predefined fallback.  
 This code shows how to use **Retry-Then-Fallback** to handle a possible `DivideByZeroException` in a division operation.
@@ -1485,6 +1575,7 @@ For quick, one-off error handling without complex logic, a policy processor is o
 
 - **Fallbacks can fail.** If the fallback delegate throws, handling fails critically.
 - **Set** `onlyGenericFallbackForGenericDelegate: true` to enforce type-safe fallbacks and avoid unexpected defaults.
+- **Package reusable fallbacks** in a `FallbackBehavior<T>` object and register it with `WithFallbackBehavior` when the same typed fallback (e.g. copying a file to the temp directory) is shared by several policies, or convert it to a ready-made policy with `ToFallbackPolicy()`.
 
 ### SimplePolicy
 
