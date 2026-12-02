@@ -64,6 +64,95 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public async Task Should_Handle_For_Sync_FallbackBehaviorInExtensions_Work()
+		{
+			var policyDelegateCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(FallbackBehavior<int>.Create(() => 6))
+										  .AndDelegate(() => throw new Exception("Test"));
+			var res = await policyDelegateCollection.HandleAllAsync();
+			ClassicAssert.AreEqual(6, res.Result);
+			ClassicAssert.AreEqual(true, res.IsSuccess);
+		}
+
+		[Test]
+		public async Task Should_Handle_For_Async_FallbackBehaviorInExtensions_Work()
+		{
+			async Task<int> taskSave(CancellationToken _) { await Task.Yield(); throw new Exception("Test"); }
+
+			var policyDelegateCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(FallbackBehavior<int>.CreateAsync(42))
+										  .AndDelegate(taskSave);
+			var res = await policyDelegateCollection.HandleAllAsync();
+			ClassicAssert.AreEqual(42, res.Result);
+			ClassicAssert.AreEqual(true, res.IsSuccess);
+		}
+
+		[Test]
+		public async Task Should_Handle_For_Both_FallbackBehaviorInExtensions_Work()
+		{
+			async Task<int> taskSave(CancellationToken _) { await Task.Yield(); throw new Exception("Test"); }
+
+			var behavior = FallbackBehavior<int>.Create((_) => 1, (_) => Task.FromResult(2));
+
+			var syncCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(behavior)
+										  .AndDelegate(() => throw new Exception("Test"));
+			var syncRes = await syncCollection.HandleAllAsync();
+			ClassicAssert.AreEqual(1, syncRes.Result);
+			ClassicAssert.AreEqual(true, syncRes.IsSuccess);
+
+			var asyncCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(behavior)
+										  .AndDelegate(taskSave);
+			var asyncRes = await asyncCollection.HandleAllAsync();
+			ClassicAssert.AreEqual(2, asyncRes.Result);
+			ClassicAssert.AreEqual(true, asyncRes.IsSuccess);
+		}
+
+		[Test]
+		public void Should_WithFallback_With_FallbackBehavior_Add_Policy_Correctly()
+		{
+			var policyDelegateCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(FallbackBehavior<int>.CreateBoth(42))
+										  .AndDelegate(() => throw new Exception("Test"));
+
+			var lastPolicy = policyDelegateCollection.Last().Policy;
+			ClassicAssert.IsInstanceOf<FallbackPolicy>(lastPolicy);
+			Assert.That(((FallbackPolicyBase)lastPolicy).HasFallbackFunc<int>(), Is.True);
+			Assert.That(((FallbackPolicyBase)lastPolicy).HasAsyncFallbackFunc<int>(), Is.True);
+		}
+
+		[Test]
+		public async Task Should_WithFallback_With_FallbackBehavior_And_ErrorProcessorParam_Work()
+		{
+			int i = 0;
+			var policyDelegateCollection = PolicyDelegateCollection<int>.Create()
+										  .WithFallback(FallbackBehavior<int>.Create(() => 6), ErrorProcessorParam.From((_) => i++))
+										  .AndDelegate(() => throw new Exception("Test"));
+			var res = await policyDelegateCollection.HandleAllAsync();
+			ClassicAssert.AreEqual(6, res.Result);
+			ClassicAssert.AreEqual(true, res.IsSuccess);
+			ClassicAssert.AreEqual(1, i);
+		}
+
+		[Test]
+		public void Should_WithFallback_With_Null_FallbackBehavior_Throw()
+		{
+			var ex = Assert.Throws<ArgumentNullException>(() => PolicyDelegateCollection<int>.Create().WithFallback((FallbackBehavior<int>)null));
+			ClassicAssert.AreEqual("fallbackBehavior", ex.ParamName);
+		}
+
+		[Test]
+		public void Should_WithFallback_With_FallbackBehavior_In_None_ExecutionMode_Throw()
+		{
+			var noneBehavior = FallbackBehavior<int>.Create((Func<int>)null);
+			ClassicAssert.AreEqual(FallbackExecutionMode.None, noneBehavior.ExecutionMode);
+
+			var ex = Assert.Throws<InvalidOperationException>(() => PolicyDelegateCollection<int>.Create().WithFallback(noneBehavior));
+			Assert.That(ex.Message, Does.Contain(nameof(FallbackExecutionMode.None)));
+		}
+
+		[Test]
 		public async Task Should_NoGeneric_IncludeException_Work()
 		{
 			var polBuilder = PolicyDelegateCollection<int>.Create();

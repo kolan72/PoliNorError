@@ -238,15 +238,7 @@ namespace PoliNorError
 		/// <exception cref="InvalidOperationException"><paramref name="fallbackBehavior"/> has no fallback delegates configured (<see cref="FallbackExecutionMode.None"/>).</exception>
 		public PolicyCollection WithFallback<T>(FallbackBehavior<T> fallbackBehavior)
 		{
-			if (fallbackBehavior == null)
-			{
-				throw new ArgumentNullException(nameof(fallbackBehavior));
-			}
-			if (fallbackBehavior.ExecutionMode == FallbackExecutionMode.None)
-			{
-				throw new InvalidOperationException($"A {nameof(FallbackBehavior<T>)} with {nameof(FallbackExecutionMode.None)} execution mode has no fallback delegates to add.");
-			}
-			return WithPolicy(fallbackBehavior.ToFallbackPolicy());
+			return WithPolicy(fallbackBehavior.ToValidatedFallbackPolicy());
 		}
 
 		/// <summary>

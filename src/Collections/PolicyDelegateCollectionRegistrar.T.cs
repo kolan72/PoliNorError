@@ -81,6 +81,21 @@ namespace PoliNorError
 			return policyDelegateCollection.WithFallbackInner<IPolicyDelegateCollection<T>, INeedDelegateCollection<T>, T>(fallbackFunc, policyParams, convertType);
 		}
 
+		/// <summary>
+		/// Adds a fallback policy built from the pre-configured <paramref name="fallbackBehavior"/> to the collection.
+		/// </summary>
+		/// <typeparam name="T">A return type of the fallback delegate.</typeparam>
+		/// <param name="policyDelegateCollection">A collection of policy delegates.</param>
+		/// <param name="fallbackBehavior">A pre-configured <see cref="FallbackBehavior{T}"/> to be added as a <see cref="FallbackPolicy"/>.</param>
+		/// <param name="policyParams">Optional parameters for customizing error handling behavior.</param>
+		/// <returns>An <see cref="INeedDelegateCollection{T}"/> that requires a delegate to be attached via <c>AndDelegate</c>.</returns>
+		/// <exception cref="ArgumentNullException"><paramref name="fallbackBehavior"/> is <c>null</c>.</exception>
+		/// <exception cref="InvalidOperationException"><paramref name="fallbackBehavior"/> has no fallback delegates configured (<see cref="FallbackExecutionMode.None"/>).</exception>
+		public static INeedDelegateCollection<T> WithFallback<T>(this IPolicyDelegateCollection<T> policyDelegateCollection, FallbackBehavior<T> fallbackBehavior, ErrorProcessorParam policyParams = null)
+		{
+			return policyDelegateCollection.WithPolicy(fallbackBehavior.ToValidatedFallbackPolicy(policyParams));
+		}
+
 		public static INeedDelegateCollection<T> WithSimple<T>(this IPolicyDelegateCollection<T> policyDelegateCollection, ErrorProcessorParam policyParams = null)
 		{
 			return policyDelegateCollection.WithSimpleInner<IPolicyDelegateCollection<T>, INeedDelegateCollection<T>>(policyParams);
