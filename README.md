@@ -189,6 +189,12 @@ var result = new SimplePolicy()
 	.Handle(() => Task.Run(CanThrowNullOrOtherException).Wait());
 ```
 
+To process the whole `InnerException` chain rather than only the direct inner exception, use the `InnerExceptionChainErrorProcessor`. It invokes the delegate for the processed exception and every exception down its `InnerException` chain (for an `AggregateException` only its first inner exception is visited):
+```csharp
+policy.WithErrorProcessor(new InnerExceptionChainErrorProcessor(
+    (ex, info) => logger.Error(ex, "Chain item: {Message}", ex.Message)));
+```
+
 Note that the error processor is added to the *whole* policy or policy processor, so its `Process` or `ProcessAsync` method will be called depending on the execution type of the policy handling method. If an error processor was created by a delegate of a particular execution type, the library can utilize sync-over-async or `Task` creation to obtain its counterpart.  
 
 Since _version_ 2.24.12 , you can inherit from the abstract `ErrorProcessor` and override the `Execute` method to run synchronously in both `Process` and `ProcessAsync`:
