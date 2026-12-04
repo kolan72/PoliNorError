@@ -480,5 +480,98 @@ namespace PoliNorError
 		{
 			return policyDelegateCollection.WithInnerErrorProcessor<IPolicyDelegateCollection<T>, TException>(innerErrorProcessor);
 		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="actionProcessor">A delegate for error processor.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Action<TException, ProcessingErrorInfo> actionProcessor) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(actionProcessor);
+		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="actionProcessor">A delegate for error processor.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Action<TException, ProcessingErrorInfo, CancellationToken> actionProcessor) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(actionProcessor);
+		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="actionProcessor">A delegate for error processor.</param>
+		/// <param name="cancellationType">A cancellation type.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Action<TException, ProcessingErrorInfo> actionProcessor, CancellationType cancellationType) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(actionProcessor, cancellationType);
+		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="funcProcessor">A delegate for error processor.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Func<TException, ProcessingErrorInfo, Task> funcProcessor) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(funcProcessor);
+		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="funcProcessor">A delegate for error processor.</param>
+		/// <param name="cancellationType">A cancellation type.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Func<TException, ProcessingErrorInfo, Task> funcProcessor, CancellationType cancellationType) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(funcProcessor, cancellationType);
+		}
+
+		/// <summary>
+		/// Adds an error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/> to handle an exception only if it has the <typeparamref name="TException"/> type.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="funcProcessor">A delegate for error processor.</param>
+		/// <returns></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessorOf<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, Func<TException, ProcessingErrorInfo, CancellationToken, Task> funcProcessor) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessorOf<IPolicyDelegateCollection<T>, TException>(funcProcessor);
+		}
+
+		/// <summary>
+		/// Adds a typed error processor to the policy of the last element of the <see cref="PolicyDelegateCollection{T}"/>.
+		/// </summary>
+		/// <typeparam name="T">A return type of handling delegate</typeparam>
+		/// <typeparam name="TException">A type of exception.</typeparam>
+		/// <param name="policyDelegateCollection">PolicyDelegateCollection{T}</param>
+		/// <param name="errorProcessor">The typed error processor to add.</param>
+		/// <returns><see cref="IPolicyDelegateCollection{T}"/></returns>
+		public static IPolicyDelegateCollection<T> WithTypedErrorProcessor<T, TException>(this IPolicyDelegateCollection<T> policyDelegateCollection, DefaultTypedErrorProcessor<TException> errorProcessor) where TException : Exception
+		{
+			return policyDelegateCollection.WithTypedErrorProcessor<IPolicyDelegateCollection<T>, TException>(errorProcessor);
+		}
 	}
 }
