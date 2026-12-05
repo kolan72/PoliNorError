@@ -119,6 +119,40 @@ namespace PoliNorError
 		}
 
 		/// <summary>
+		/// Initializes a new instance of the <see cref="DefaultErrorProcessor"/> class with cancellation token-aware synchronous and asynchronous error processors.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error.</param>
+		public DefaultErrorProcessor(Func<Exception, ProcessingErrorInfo, CancellationToken, Task> funcProcessor, Action<Exception, ProcessingErrorInfo, CancellationToken> actionProcessor)
+		{
+			SetAsyncRunner(funcProcessor);
+			SetSyncRunner(actionProcessor);
+		}
+
+		/// <summary>
+		/// Initializes a new instance of the <see cref="DefaultErrorProcessor"/> class with an asynchronous error processor and a cancellation token-aware synchronous error processor.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error.</param>
+		public DefaultErrorProcessor(Func<Exception, ProcessingErrorInfo, Task> funcProcessor, Action<Exception, ProcessingErrorInfo, CancellationToken> actionProcessor)
+		{
+			SetAsyncRunner(funcProcessor);
+			SetSyncRunner(actionProcessor);
+		}
+
+		/// <summary>
+		/// Initializes a new instance of the <see cref="DefaultErrorProcessor"/> class with an asynchronous error processor, a cancellation token-aware synchronous error processor, and cancellation behavior for the function processor.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error.</param>
+		/// <param name="funcCancellationType">The cancellation type for the function processor.</param>
+		public DefaultErrorProcessor(Func<Exception, ProcessingErrorInfo, Task> funcProcessor, Action<Exception, ProcessingErrorInfo, CancellationToken> actionProcessor, CancellationType funcCancellationType)
+		{
+			SetAsyncRunner(funcProcessor, funcCancellationType);
+			SetSyncRunner(actionProcessor);
+		}
+
+		/// <summary>
 		/// Gets the parameter converter that transforms <see cref="ProcessingErrorInfo"/> to itself.
 		/// </summary>
 		protected override Func<ProcessingErrorInfo, ProcessingErrorInfo> ParameterConverter => (_) => _;
