@@ -128,6 +128,43 @@ namespace PoliNorError
 		}
 
 		/// <summary>
+		/// Initializes a new instance of the <see cref="BasicErrorProcessor"/> class
+		/// with cancellation token-aware synchronous and asynchronous error-processing handlers.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error asynchronously.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error synchronously.</param>
+		public BasicErrorProcessor(Func<Exception, CancellationToken, Task> funcProcessor, Action<Exception, CancellationToken> actionProcessor)
+		{
+			SetAsyncRunner((Exception exc, Unit _, CancellationToken ct) => funcProcessor(exc, ct));
+			SetSyncRunner((Exception exc, Unit _, CancellationToken ct) => actionProcessor(exc, ct));
+		}
+
+		/// <summary>
+		/// Initializes a new instance of the <see cref="BasicErrorProcessor"/> class
+		/// with an asynchronous error-processing function and a cancellation token-aware synchronous error-processing action.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error asynchronously.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error synchronously.</param>
+		public BasicErrorProcessor(Func<Exception, Task> funcProcessor, Action<Exception, CancellationToken> actionProcessor)
+		{
+			SetAsyncRunner((Exception exc, Unit _) => funcProcessor(exc));
+			SetSyncRunner((Exception exc, Unit _, CancellationToken ct) => actionProcessor(exc, ct));
+		}
+
+		/// <summary>
+		/// Initializes a new instance of the <see cref="BasicErrorProcessor"/> class
+		/// with an asynchronous error-processing function, a cancellation token-aware synchronous error-processing action, and cancellation behavior for the function.
+		/// </summary>
+		/// <param name="funcProcessor">The async function to execute when processing an error asynchronously.</param>
+		/// <param name="actionProcessor">The action to execute when processing an error synchronously.</param>
+		/// <param name="funcCancellationType">The cancellation behavior for the async function.</param>
+		public BasicErrorProcessor(Func<Exception, Task> funcProcessor, Action<Exception, CancellationToken> actionProcessor, CancellationType funcCancellationType)
+		{
+			SetAsyncRunner((Exception exc, Unit _) => funcProcessor(exc), funcCancellationType);
+			SetSyncRunner((Exception exc, Unit _, CancellationToken ct) => actionProcessor(exc, ct));
+		}
+
+		/// <summary>
 		/// Gets the parameter converter that transforms <see cref="ProcessingErrorInfo"/> into <see cref="Unit.Default"/>.
 		/// </summary>
 		protected override Func<ProcessingErrorInfo, Unit> ParameterConverter => (_) => Unit.Default;

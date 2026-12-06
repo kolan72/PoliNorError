@@ -704,6 +704,102 @@ namespace PoliNorError.Tests
 				Assert.That(actionCalled, Is.True);
 			}
 		}
+
+		[Test]
+		public async Task Should_BasicErrorProcessor_Cancelable_Func_And_Cancelable_Action_Constructor_Set_Both_Runners()
+		{
+			bool actionCalled = false;
+			bool funcCalled = false;
+			using (var cancelSource = new CancellationTokenSource())
+			{
+				async Task funcProcessor(Exception ex, CancellationToken token)
+				{
+					funcCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					Assert.That(token, Is.EqualTo(cancelSource.Token));
+					await Task.Delay(1);
+				}
+				void actionProcessor(Exception ex, CancellationToken token)
+				{
+					actionCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					Assert.That(token, Is.EqualTo(cancelSource.Token));
+				}
+
+				var processor = new BasicErrorProcessor(funcProcessor, actionProcessor);
+				processor.Process(testException, testErrorInfo, cancelSource.Token);
+				Assert.That(actionCalled, Is.True);
+				Assert.That(funcCalled, Is.False);
+
+				await processor.ProcessAsync(testException, testErrorInfo, cancellationToken: cancelSource.Token);
+				Assert.That(funcCalled, Is.True);
+			}
+		}
+
+		[Test]
+		public async Task Should_BasicErrorProcessor_Func_And_Cancelable_Action_Constructor_Set_Both_Runners()
+		{
+			bool actionCalled = false;
+			bool funcCalled = false;
+			using (var cancelSource = new CancellationTokenSource())
+			{
+				async Task funcProcessor(Exception ex)
+				{
+					funcCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					await Task.Delay(1);
+				}
+				void actionProcessor(Exception ex, CancellationToken token)
+				{
+					actionCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					Assert.That(token, Is.EqualTo(cancelSource.Token));
+				}
+
+				var processor = new BasicErrorProcessor(funcProcessor, actionProcessor);
+				processor.Process(testException, testErrorInfo, cancelSource.Token);
+				Assert.That(actionCalled, Is.True);
+				Assert.That(funcCalled, Is.False);
+
+				await processor.ProcessAsync(testException, testErrorInfo, cancellationToken: cancelSource.Token);
+				Assert.That(funcCalled, Is.True);
+			}
+		}
+
+		[Test]
+		public void Should_BasicErrorProcessor_Func_CancellationType_And_Cancelable_Action_Constructor_Apply_Cancellation_Only_To_Func()
+		{
+			bool actionCalled = false;
+			bool funcCalled = false;
+			using (var cancelSource = new CancellationTokenSource())
+			{
+				Task funcProcessor(Exception ex)
+				{
+					funcCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					return Task.CompletedTask;
+				}
+				void actionProcessor(Exception ex, CancellationToken token)
+				{
+					actionCalled = true;
+					Assert.That(ex, Is.SameAs(testException));
+					Assert.That(token, Is.EqualTo(cancelSource.Token));
+				}
+
+				var processor = new BasicErrorProcessor(funcProcessor, actionProcessor, CancellationType.Precancelable);
+				processor.Process(testException, testErrorInfo, cancelSource.Token);
+				Assert.That(actionCalled, Is.True);
+				Assert.That(funcCalled, Is.False);
+
+				cancelSource.Cancel();
+				Assert.CatchAsync<OperationCanceledException>(async () =>
+					await processor.ProcessAsync(testException, testErrorInfo, cancellationToken: cancelSource.Token));
+				Assert.That(funcCalled, Is.False);
+
+				processor.Process(testException, testErrorInfo, cancelSource.Token);
+				Assert.That(actionCalled, Is.True);
+			}
+		}
 		#endregion
 	}
 }
