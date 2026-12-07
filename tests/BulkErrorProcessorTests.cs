@@ -1313,6 +1313,27 @@ namespace PoliNorError.Tests
 			Assert.That(result.ProcessErrors.First().InnerException, Is.EqualTo(processorException));
 		}
 
+		[Test]
+		public void Should_Invoke_Subsequent_Processors_After_Processor_Fault()
+		{
+			var bulkProcessor = new BulkErrorProcessor();
+			var faulting = new TestErrorProcessor();
+			faulting.SetThrowException(new ArgumentException("Processor exception"));
+			var following = new TestErrorProcessor();
+
+			bulkProcessor.AddProcessor(faulting);
+			bulkProcessor.AddProcessor(following);
+
+			var originalException = new InvalidOperationException("Test exception");
+			var result = bulkProcessor.Process(originalException);
+
+			Assert.That(following.ProcessedExceptions, Has.Count.EqualTo(1));      // loop continued
+			Assert.That(following.ProcessedExceptions[0], Is.SameAs(originalException)); // chain value intact
+			Assert.That(result.HandlingError, Is.SameAs(originalException));       // original preserved
+			Assert.That(result.ProcessErrors.Single().ErrorStatus,
+				Is.EqualTo(BulkErrorProcessor.ProcessStatus.Faulted));
+		}
+
 		internal class TestErrorProcessor : IErrorProcessor
 		{
 			public List<Exception> ProcessedExceptions { get; } = new List<Exception>();
