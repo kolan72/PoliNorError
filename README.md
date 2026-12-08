@@ -264,6 +264,12 @@ var fallbackPolicy = new FallbackPolicy(bulkErrorProcessor).WithFallbackAction(D
 
 Note that if cancellation occurs during `BulkErrorProcessor` execution, delegate handling will be interrupted, and the `IsFailed` and `IsCanceled` properties of the `PolicyResult` will be set to true.  
 
+Note that if an error processor (or the delegate it wraps) throws, the exception is caught and
+recorded in the `PolicyResult` as a catch block error with `CatchBlockExceptionSource.ErrorProcessor`
+(the processor entry has `ProcessStatus.Faulted`), and the remaining error processors still run.
+The originally handled exception is not replaced. This is in contrast to cancellation, which
+does interrupt the sequence of error processors.  
+
 Since _version_ 2.20, `WithErrorContextProcessorOf<TErrorContext>` overloads have been added to `SimplePolicy` and `SimplePolicyProcessor` to support 
 
 - `Action<TParam>`
