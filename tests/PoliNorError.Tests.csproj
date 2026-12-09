@@ -130,6 +130,7 @@
     <Compile Include="ErrorSetTests.cs" />
     <Compile Include="ErrorWithInnerExcThrowingFuncs.cs" />
     <Compile Include="ExceptionExtensionsTests.cs" />
+    <Compile Include="ExceptionTransformErrorProcessorTests.cs" />
     <Compile Include="ExpressionHelperTests.cs" />
     <Compile Include="FallbackPolicyBaseExtensionsTests.cs" />
     <Compile Include="FallbackPolicyBaseHandleAsyncTParamTests.cs" />
