@@ -7,6 +7,11 @@ namespace PoliNorError
 /// <summary>
 /// Defines a contract for processing errors.
 /// </summary>
+/// <remarks>
+/// Implementations may throw. When hosted in an <see cref="IBulkErrorProcessor"/>, such exceptions are caught,
+/// recorded as <see cref="BulkErrorProcessor.ProcessStatus.Faulted"/> and do not stop subsequent processors
+/// (see <see cref="IBulkErrorProcessor.Process"/>).
+/// </remarks>
 	public interface IErrorProcessor
 	{
 		/// <summary>
