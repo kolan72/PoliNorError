@@ -90,6 +90,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddForInnerExceptionTests.cs" />
+    <Compile Include="AggregateExceptionFlattenErrorProcessorTests.cs" />
     <Compile Include="BasicHandlerTests.cs" />
     <Compile Include="BasicHandlerTryProcessExceptionThenEvaluateRuleAsyncTests.cs" />
     <Compile Include="BulkErrorProcessorTests.cs" />
