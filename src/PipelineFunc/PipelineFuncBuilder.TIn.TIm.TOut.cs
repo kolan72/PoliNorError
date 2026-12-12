@@ -11,15 +11,20 @@ namespace PoliNorError
 	/// <typeparam name="TOut">The output type for the pipeline.</typeparam>
 	public class PipelineFuncBuilder<TIn, TIm, TOut> : IPipelineFuncStepBuilder<TIn, TIm, TOut>
 	{
-		private readonly IPipelineFuncStep<TIn, TOut> _delegateHolder;
+		private readonly Func<TIn, CancellationToken, PipelineResult<TOut>> _composed;
+		private readonly PipelineFuncStep<TIm, TOut> _tail;
 
 		/// <summary>
 		/// Initializes a new instance of the <see cref="PipelineFuncBuilder{TIn, TIm, TOut}"/> class.
 		/// </summary>
-		/// <param name="delegateHolder">The delegate holder for managing pipeline functions.</param>
-		internal PipelineFuncBuilder(IPipelineFuncStep<TIn, TOut> delegateHolder)
+		/// <param name="composed">The function that executes the pipeline composed so far.</param>
+		/// <param name="tail">The last step added to the pipeline.</param>
+		internal PipelineFuncBuilder(
+			Func<TIn, CancellationToken, PipelineResult<TOut>> composed,
+			PipelineFuncStep<TIm, TOut> tail)
 		{
-			_delegateHolder = delegateHolder;
+			_composed = composed;
+			_tail = tail;
 		}
 
 		/// <inheritdoc/>
@@ -34,7 +39,7 @@ namespace PoliNorError
 					bep.AddProcessor(p);
 				}
 			}
-			_delegateHolder.SetConfigure(action);
+			_tail.SetConfigure(action);
 			return this;
 		}
 
@@ -42,7 +47,7 @@ namespace PoliNorError
 		/// Builds the pipeline function.
 		/// </summary>
 		/// <returns>A function that executes the complete pipeline.</returns>
-		public Func<TIn, CancellationToken, PipelineResult<TOut>> Build() => _delegateHolder.GetPipelineDelegate();
+		public Func<TIn, CancellationToken, PipelineResult<TOut>> Build() => _composed;
 
 		/// <summary>
 		/// Adds a function to the pipeline that transforms the output using a specified policy.
@@ -53,8 +58,9 @@ namespace PoliNorError
 		/// <returns>A step builder for the next pipeline stage.</returns>
 		public IPipelineFuncStepBuilder<TIn, TOut, TNext> AddFunc<TNext>(Func<TOut, TNext> fNext, IPolicyBase policy)
 		{
-			var pdh = new PipelineFuncStep<TIn, TOut, TNext>(_delegateHolder.GetPipelineDelegate(), fNext, policy);
-			return new PipelineFuncBuilder<TIn, TOut, TNext>(pdh);
+			var tail = new PipelineFuncStep<TOut, TNext>(fNext, policy);
+			var composed = _composed.Bind(tail.GetPipelineDelegate());
+			return new PipelineFuncBuilder<TIn, TOut, TNext>(composed, tail);
 		}
 	}
 }

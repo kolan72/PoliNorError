@@ -145,5 +145,18 @@ namespace PoliNorError.Tests
 			Assert.That(expectedException.Data["processed"], Is.EqualTo(true));
 			Assert.That(result.FailedPolicyResult.PolicyName, Is.EqualTo(polName));
 		}
+		[Test]
+		public void Should_AllowNullConfiguration_WithoutError()
+		{
+			var holder = new PipelineFuncStep<int, string>(x => x.ToString());
+
+			Assert.DoesNotThrow(() => holder.SetConfigure(null));
+
+			var pipelineDelegate = holder.GetPipelineDelegate();
+			var result = pipelineDelegate(1, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.False);
+			Assert.That(result.Result, Is.EqualTo("1"));
+		}
 	}
 }
