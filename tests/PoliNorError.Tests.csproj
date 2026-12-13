@@ -151,7 +151,6 @@
     <Compile Include="PolicyDelegateCollectionRegistrarTWithTypedErrorProcessorTests.cs" />
     <Compile Include="PolicyDelegateCollectionRegistrarWithTypedErrorProcessorTests.cs" />
     <Compile Include="PolicyDelegateCollectionResultTests.cs" />
-    <Compile Include="PipelineFuncStepTests.cs" />
     <Compile Include="PolicyDelegateTests.cs" />
     <Compile Include="PolicyProcessor.HandleException.Tests.cs" />
     <Compile Include="PolicyProcessor.HandleExceptionAsync.Tests.cs" />

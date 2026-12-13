@@ -12,34 +12,30 @@ namespace PoliNorError
 	public class PipelineFuncBuilder<TIn, TIm, TOut> : IPipelineFuncStepBuilder<TIn, TIm, TOut>
 	{
 		private readonly Func<TIn, CancellationToken, PipelineResult<TOut>> _composed;
-		private readonly PipelineFuncStep<TIm, TOut> _tail;
+		private readonly IPolicyProcessor _tailPolicyProcessor;
 
 		/// <summary>
 		/// Initializes a new instance of the <see cref="PipelineFuncBuilder{TIn, TIm, TOut}"/> class.
 		/// </summary>
 		/// <param name="composed">The function that executes the pipeline composed so far.</param>
-		/// <param name="tail">The last step added to the pipeline.</param>
+		/// <param name="tailPolicy">The policy of the last step added to the pipeline.</param>
 		internal PipelineFuncBuilder(
 			Func<TIn, CancellationToken, PipelineResult<TOut>> composed,
-			PipelineFuncStep<TIm, TOut> tail)
+			IPolicyBase tailPolicy)
 		{
 			_composed = composed;
-			_tail = tail;
+			_tailPolicyProcessor = tailPolicy.PolicyProcessor;
 		}
 
 		/// <inheritdoc/>
 		public IPipelineFuncBuilder<TIn, TOut> ConfigureErrorProcessors(Action<PipelineErrorProcessors<TIm>> configure)
 		{
-			void action(BulkErrorProcessor bep)
+			var processors = new PipelineErrorProcessors<TIm>();
+			configure(processors);
+			foreach(var processor in processors)
 			{
-				var processors = new PipelineErrorProcessors<TIm>();
-				configure(processors);
-				foreach(var p in processors)
-				{
-					bep.AddProcessor(p);
-				}
+				_tailPolicyProcessor.WithErrorProcessor(processor);
 			}
-			_tail.SetConfigure(action);
 			return this;
 		}
 
@@ -58,9 +54,9 @@ namespace PoliNorError
 		/// <returns>A step builder for the next pipeline stage.</returns>
 		public IPipelineFuncStepBuilder<TIn, TOut, TNext> AddFunc<TNext>(Func<TOut, TNext> fNext, IPolicyBase policy)
 		{
-			var tail = new PipelineFuncStep<TOut, TNext>(fNext, policy);
-			var composed = _composed.Bind(tail.GetPipelineDelegate());
-			return new PipelineFuncBuilder<TIn, TOut, TNext>(composed, tail);
+			var tailPolicy = policy ?? new SimplePolicy();
+			var composed = _composed.Bind(fNext.ToPipelineFunc(tailPolicy));
+			return new PipelineFuncBuilder<TIn, TOut, TNext>(composed, tailPolicy);
 		}
 	}
 }

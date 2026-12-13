@@ -18,8 +18,8 @@ namespace PoliNorError
 		/// <returns>A pipeline builder for constructing the pipeline.</returns>
 		public static PipelineFuncBuilder<TIn, TIn, TOut> StartWith<TIn, TOut>(Func<TIn, TOut> func, string policyName = null)
 		{
-			var step = new PipelineFuncStep<TIn, TOut>(func, policyName);
-			return new PipelineFuncBuilder<TIn, TIn, TOut>(step.GetPipelineDelegate(), step);
+			var policy = policyName is null ? new SimplePolicy() : new SimplePolicy().WithPolicyName(policyName);
+			return new PipelineFuncBuilder<TIn, TIn, TOut>(func.ToPipelineFunc(policy), policy);
 		}
 
 		/// <summary>
@@ -32,8 +32,8 @@ namespace PoliNorError
 		/// <returns>A pipeline builder for constructing the pipeline.</returns>
 		public static PipelineFuncBuilder<TIn, TIn, TOut> StartWith<TIn, TOut>(Func<TIn, TOut> func, IPolicyBase policy)
 		{
-			var step = new PipelineFuncStep<TIn, TOut>(func, policy);
-			return new PipelineFuncBuilder<TIn, TIn, TOut>(step.GetPipelineDelegate(), step);
+			var actualPolicy = policy ?? new SimplePolicy();
+			return new PipelineFuncBuilder<TIn, TIn, TOut>(func.ToPipelineFunc(actualPolicy), actualPolicy);
 		}
 
 		/// <summary>
