@@ -692,7 +692,7 @@ var readAllTextResult = fileNotFoundPolicy
 				    .Handle(() => File.ReadAllText(source));
 ```
 
-Note that for `SimplePolicy`  the `PolicyResult.IsSuccess` property will always be true if an exception satisfies the filters and no cancellation occurs.  
+Note that for a default `SimplePolicy` instance the `PolicyResult.IsSuccess` property will always be true if an exception satisfies the filters and no cancellation occurs.  
 Therefore, when handling generic delegates, it's better to check the `NoError` property instead of the `IsSuccess` property to get the `PolicyResult.Result`.  
 Note also, that the `SimplePolicy` can be helpful for exiting from the `PolicyDelegateCollection` handling soon, see [`PolicyDelegateCollection`](#policydelegatecollection) for details.  
 
@@ -714,6 +714,20 @@ catch (Exception ex)
 	logger.Error(ex);
 }
 ```
+
+If a handled exception must mark the result as failed instead, use the `SimplePolicy.CreateFailingOnError` static factory (since _version_ 2.25.0).  
+It differs from `new SimplePolicy()` only in the failed flag: every exception thrown by the handled delegate is recorded and processed by the error processors, and `PolicyResult.IsFailed` becomes `true` with `PolicyResultFailedReason.PolicyProcessorFailed`.  
+It never rethrows — not even when a later-added error filter doesn't match: such an exception is recorded in `PolicyResult.Errors` with `PolicyResult.ErrorFilterUnsatisfied` set instead of escaping `Handle`.  
+```csharp
+var policy = SimplePolicy.CreateFailingOnError()
+						.WithErrorProcessorOf((ex) => logger.Error(ex.Message));
+
+var result = policy.Handle(() => File.Copy(source, dest));
+
+// result.IsFailed == true, result.FailedReason == PolicyResultFailedReason.PolicyProcessorFailed.
+```
+The failed flag matters in three places: as an element of a `PolicyCollection` or a `PolicyDelegateCollection` a handled error does **not** stop the sequential chain — the next element runs and the final result reports the failure (the opposite of the early-exit behavior of a default `SimplePolicy` mentioned above); as an inner policy of `WrapUp`/`Then` the wrapper rethrows `PolicyResult.UnprocessedError` to the outer policy, so an outer retry or fallback reacts to the original exception (the same way `RateLimitPolicy` does); and standalone or in a pipeline callers get a single authoritative `PolicyResult.IsFailed` flag instead of inspecting `PolicyResult.NoError`.  
+The default `PolicyResult.PolicyName` is still `SimplePolicy`, so use `WithPolicyName` if results must be distinguishable from a default instance.
 
 ### PolicyDelegate
 A `PolicyDelegate` just pack delegate with a policy into a single object.
@@ -1587,6 +1601,7 @@ For quick, one-off error handling without complex logic, a policy processor is o
 
 - **Set `rethrowIfErrorFilterUnsatisfied: true` in `SimplePolicy`** to rethrow unhandled exceptions and manually catch them for custom logic.
 - **Prefer `PolicyResult.NoError`** over `IsSuccess` with generic delegates to safely retrieve the `Result`.
+- **Use `SimplePolicy.CreateFailingOnError()`** when a handled exception must mark `PolicyResult.IsFailed` — as a collection element so the chain continues to the next policy, or as a wrapped policy so the wrapper rethrows the original exception to the outer policy.
 
 ### Error Processors
 
