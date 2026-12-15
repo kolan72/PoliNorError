@@ -33,6 +33,55 @@ namespace PoliNorError
 		public SimplePolicy(ISimplePolicyProcessor processor) : base(processor) => _simpleProcessor = processor;
 
 		/// <summary>
+		/// Creates a <see cref="SimplePolicy"/> that fails its <see cref="PolicyResult"/> on every
+		/// exception thrown by the handled delegate: the exception is recorded and processed by the
+		/// configured error processors, and <see cref="PolicyResult.IsFailed"/> is set to
+		/// <see langword="true"/> with <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>.
+		/// </summary>
+		/// <remarks>
+		/// <para>
+		/// <b>Differs from <c>new SimplePolicy()</c> only in the failed flag.</b> A default instance
+		/// records handled exceptions but returns <see cref="PolicyResult.IsFailed"/> =
+		/// <see langword="false"/>; this instance returns <see langword="true"/>. Everything else —
+		/// error processors, result handlers, wrapping — behaves identically.
+		/// </para>
+		/// <para>
+		/// <b>Never rethrows.</b> The underlying processor is created without
+		/// <c>rethrowIfErrorFilterUnsatisfied</c>, so an exception that does not match a later-added
+		/// error filter is recorded in <see cref="PolicyResult.Errors"/> and marked with
+		/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> instead of escaping
+		/// <see cref="IPolicyBase.Handle(Action, CancellationToken)"/>. Exceptions thrown by error
+		/// processors or by <see cref="PolicyResult"/> handlers are captured in the result as well.
+		/// </para>
+		/// <para>
+		/// <b>Where the failed flag matters.</b>
+		/// <list type="bullet">
+		/// <item><description>As an element of <see cref="PolicyCollection"/> or a
+		/// <c>PolicyDelegateCollection</c>: a handled error does not stop the sequential chain —
+		/// the next element runs, and the final result reports the failure (a default
+		/// <see cref="SimplePolicy"/> element stops the chain and reports success with recorded errors).</description></item>
+		/// <item><description>As an inner policy of <c>WrapUp</c>/<c>Then</c>: the wrapper rethrows
+		/// <see cref="PolicyResult.UnprocessedError"/> to the outer policy, so an outer retry or
+		/// fallback reacts to the original exception (same behavior as <see cref="RateLimitPolicy"/>).</description></item>
+		/// <item><description>Standalone or in a pipeline: callers get a single authoritative
+		/// <see cref="PolicyResult.IsFailed"/> flag instead of inspecting <see cref="PolicyResult.NoError"/>.</description></item>
+		/// </list>
+		/// </para>
+		/// <para>
+		/// Error filters remain available on the returned instance
+		/// (<c>IncludeError</c>/<c>ExcludeError</c>/...). They select which exceptions are
+		/// <i>processed</i>; they do not disable the failed marking — an unsatisfied filter also
+		/// results in <see cref="PolicyResult.IsFailed"/> = <see langword="true"/> (with
+		/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> set, and without running error processors).
+		/// The default <see cref="PolicyResult.PolicyName"/> is <c>SimplePolicy</c>; use
+		/// <c>WithPolicyName</c> if results must be distinguishable from a default instance.
+		/// </para>
+		/// </remarks>
+		/// <param name="processor">Optional bulk error processor applied to caught exceptions.</param>
+		public static SimplePolicy CreateFailingOnError(IBulkErrorProcessor processor = null)
+			=> new SimplePolicy(SimplePolicyProcessor.CreateFailingOnError(processor));
+
+		/// <summary>
 		/// Executes an action synchronously using the simple policy.
 		/// </summary>
 		/// <param name="action">The action to execute.</param>
