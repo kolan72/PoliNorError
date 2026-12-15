@@ -49,6 +49,12 @@ namespace PoliNorError
 		/// through <paramref name="policy"/> and returns a <see cref="PipelineResult{TOut}"/> representing
 		/// success, failure, or cancellation of the operation.
 		/// </returns>
+		/// <remarks>
+		/// A step is treated as failed when the policy result is failed (<see cref="PolicyResult.IsFailed"/>,
+		/// including a failure set by a policy result handler), is canceled, or, for a
+		/// <see cref="SimplePolicy"/>, records an error even though the policy handled it
+		/// (<see cref="PolicyResult.NoError"/> is <see langword="false"/>).
+		/// </remarks>
 		internal static Func<TIn, CancellationToken, PipelineResult<TOut>> ToPipelineFunc<TIn, TOut>(this Func<TIn, TOut> func, IPolicyBase policy)
 		{
 			Func<TIn, CancellationToken, PolicyResult<TOut>> handler;
@@ -76,7 +82,7 @@ namespace PoliNorError
 			return (t, ct) =>
 			{
 				var res = handler(t, ct);
-				if ((isSimplePolicy ? !res.NoError : res.IsFailed) || res.IsCanceled)
+				if (res.IsFailed || res.IsCanceled || (isSimplePolicy && !res.NoError))
 				{
 					return PipelineResult<TOut>.Failure(res);
 				}

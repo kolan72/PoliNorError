@@ -409,5 +409,79 @@ namespace PoliNorError.Tests
                 Assert.That(result.FailedPolicyResult?.FailedReason, Is.Not.EqualTo(PolicyResultFailedReason.UnsupportedPolicy));
             }
         }
+
+        [Test]
+        public void Should_Return_Failure_When_SimplePolicy_ResultHandler_SetsFailed_WithoutException()
+        {
+            // Arrange
+            Func<int, int> func = i => -i;
+            var policy = new SimplePolicy().SetPolicyResultFailedIf<int>(pr => pr.Result < 0);
+            var pipelineFunc = func.ToPipelineFunc(policy);
+
+            // Act
+            var result = pipelineFunc(5, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(result.IsCanceled, Is.False);
+            Assert.That(result.FailedPolicyResult.IsFailed, Is.True);
+            Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyResultHandlerFailed));
+            Assert.That(((PolicyResult<int>)result.FailedPolicyResult).Result, Is.EqualTo(-5));
+        }
+
+        [Test]
+        public void Should_Not_Execute_NextStep_When_SimplePolicy_ResultHandler_SetsFailed()
+        {
+            // Arrange
+            var secondStepExecuted = false;
+			int func(int i) => i;
+			var policy = new SimplePolicy().SetPolicyResultFailedIf<int>(_ => true);
+            var pipeline = PipelineFuncBuilder
+                            .StartWith((Func<int, int>)func, policy)
+                            .AddFunc(x =>
+                            {
+                                secondStepExecuted = true;
+                                return x.ToString();
+                            })
+                            .Build();
+
+            // Act
+            var result = pipeline(1, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(secondStepExecuted, Is.False);
+        }
+
+        [Test]
+        public void Should_Return_Success_When_SimplePolicy_ResultHandler_FailurePredicate_Is_Not_Matched()
+        {
+            // Arrange
+            Func<int, int> func = i => i;
+            var policy = new SimplePolicy().SetPolicyResultFailedIf<int>(_ => false);
+            var pipelineFunc = func.ToPipelineFunc(policy);
+
+            // Act
+            var result = pipelineFunc(1, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.False);
+            Assert.That(result.Result, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Should_Still_Return_Failure_When_Default_SimplePolicy_Handles_Exception()
+        {
+            // Arrange
+            Func<int, int> func = _ => throw new InvalidOperationException("boom");
+            var pipelineFunc = func.ToPipelineFunc(new SimplePolicy());
+
+            // Act
+            var result = pipelineFunc(1, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(result.FailedPolicyResult.NoError, Is.False);
+        }
     }
 }

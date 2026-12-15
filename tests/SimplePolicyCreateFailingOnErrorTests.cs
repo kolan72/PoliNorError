@@ -233,6 +233,23 @@ namespace PoliNorError.Tests
 			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
 		}
 
+		[Test]
+		public void Should_Honor_ResultHandler_Failure_For_FailingOnError_Pipeline_WithoutException()
+		{
+			var policy = SimplePolicy.CreateFailingOnError()
+							.SetPolicyResultFailedIf<int>(_ => true);
+
+			var pipeline = PipelineFuncBuilder
+							.StartWith<int, int>(i => i, policy)
+							.Build();
+
+			var result = pipeline(1, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedPolicyResult.IsFailed, Is.True);
+			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyResultHandlerFailed));
+		}
+
 		private static void AssertFailedByProcessedError(PolicyResult result)
 		{
 			Assert.That(result.IsFailed, Is.True);

@@ -1368,6 +1368,7 @@ var pipeline = PipelineFuncBuilder
 - If an exception occurs at any step, the pipeline stops executing subsequent steps
 - Error handlers for that step are invoked
 - The `PipelineResult<T>` will have `IsFailed` set to `true`
+- A step also fails when its policy result is marked failed by a result handler (`SetFailed` / `SetPolicyResultFailedIf`), even if no exception was thrown
 - The exception is available in the result for inspection
 
 ```csharp
