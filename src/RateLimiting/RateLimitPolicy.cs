@@ -41,7 +41,7 @@ namespace PoliNorError
 	/// a rejection also stops the chain: subsequent elements are skipped and the gated delegate is not run.
 	/// </para>
 	/// </remarks>
-	public sealed class RateLimitPolicy : Policy, IPolicyBase, IWithErrorFilter<RateLimitPolicy>, IWithInnerErrorFilter<RateLimitPolicy>
+	public sealed partial class RateLimitPolicy : Policy, IPolicyBase, IWithErrorFilter<RateLimitPolicy>, IWithInnerErrorFilter<RateLimitPolicy>
 	{
 		private readonly ISimplePolicyProcessor _simpleProcessor;
 		private readonly IRateLimiter _rateLimiter;
@@ -94,31 +94,12 @@ namespace PoliNorError
 				return HandlePolicyResult(canceledResult, token);
 			}
 
-			RateLimitResult acquire;
-			try
+			var acquisition = TryAcquirePermit(token);
+			if (!acquisition.IsPermitted)
 			{
-				acquire = _rateLimiter.TryAcquire(token);
-			}
-			catch (OperationCanceledException) when (token.IsCancellationRequested)
-			{
-				var canceledResult = PolicyResult.ForSync();
-				canceledResult.SetCanceledEarly();
-				canceledResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(canceledResult, token);
-			}
-			catch (Exception ex)
-			{
-				var failedResult = PolicyResult.ForSync();
-				failedResult.AddError(ex);
-				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
-				failedResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(failedResult, token);
-			}
-
-			if (!acquire.IsPermitted)
-			{
-				var rejectedResult = PolicyResult.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
-				return HandlePolicyResult(rejectedResult, token);
+				return HandlePolicyResult(
+					ToRejectionResult(acquisition, PolicyResult.ForSync()),
+					token);
 			}
 
 			var (Act, Wrapper) = WrapDelegateIfNeed(action, token);
@@ -149,31 +130,12 @@ namespace PoliNorError
 				return HandlePolicyResult(canceledResult, token);
 			}
 
-			RateLimitResult acquire;
-			try
+			var acquisition = TryAcquirePermit(token);
+			if (!acquisition.IsPermitted)
 			{
-				acquire = _rateLimiter.TryAcquire(token);
-			}
-			catch (OperationCanceledException) when (token.IsCancellationRequested)
-			{
-				var canceledResult = PolicyResult<T>.ForSync();
-				canceledResult.SetCanceledEarly();
-				canceledResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(canceledResult, token);
-			}
-			catch (Exception ex)
-			{
-				var failedResult = PolicyResult<T>.ForSync();
-				failedResult.AddError(ex);
-				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
-				failedResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(failedResult, token);
-			}
-
-			if (!acquire.IsPermitted)
-			{
-				var rejectedResult = PolicyResult<T>.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
-				return HandlePolicyResult(rejectedResult, token);
+				return HandlePolicyResult(
+					ToRejectionResult(acquisition, PolicyResult<T>.ForSync()),
+					token);
 			}
 
 			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token);
@@ -218,31 +180,12 @@ namespace PoliNorError
 				return HandlePolicyResult(canceledResult, token);
 			}
 
-			RateLimitResult acquire;
-			try
+			var acquisition = TryAcquirePermit(token);
+			if (!acquisition.IsPermitted)
 			{
-				acquire = _rateLimiter.TryAcquire(token);
-			}
-			catch (OperationCanceledException) when (token.IsCancellationRequested)
-			{
-				var canceledResult = PolicyResult<T>.ForSync();
-				canceledResult.SetCanceledEarly();
-				canceledResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(canceledResult, token);
-			}
-			catch (Exception ex)
-			{
-				var failedResult = PolicyResult<T>.ForSync();
-				failedResult.AddError(ex);
-				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
-				failedResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(failedResult, token);
-			}
-
-			if (!acquire.IsPermitted)
-			{
-				var rejectedResult = PolicyResult<T>.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
-				return HandlePolicyResult(rejectedResult, token);
+				return HandlePolicyResult(
+					ToRejectionResult(acquisition, PolicyResult<T>.ForSync()),
+					token);
 			}
 
 			var result = processor.Execute(func, param, token)
@@ -272,31 +215,17 @@ namespace PoliNorError
 				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
-			RateLimitResult acquire;
-			try
-			{
-				acquire = await _rateLimiter.TryAcquireAsync(token).ConfigureAwait(configureAwait);
-			}
-			catch (OperationCanceledException) when (token.IsCancellationRequested)
-			{
-				var canceledResult = PolicyResult.InitByConfigureAwait(configureAwait);
-				canceledResult.SetCanceledEarly();
-				canceledResult.SetPolicyName(PolicyName);
-				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
-			}
-			catch (Exception ex)
-			{
-				var failedResult = PolicyResult.InitByConfigureAwait(configureAwait);
-				failedResult.AddError(ex);
-				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
-				failedResult.SetPolicyName(PolicyName);
-				return await HandlePolicyResultAsync(failedResult, configureAwait, token).ConfigureAwait(configureAwait);
-			}
+			var acquisition = await TryAcquirePermitAsync(token, configureAwait)
+				.ConfigureAwait(configureAwait);
 
-			if (!acquire.IsPermitted)
+			if (!acquisition.IsPermitted)
 			{
-				var rejectedResult = PolicyResult.InitByConfigureAwait(configureAwait).WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
-				return await HandlePolicyResultAsync(rejectedResult, configureAwait, token).ConfigureAwait(configureAwait);
+				var rejection = ToRejectionResult(
+					acquisition,
+					PolicyResult.InitByConfigureAwait(configureAwait));
+
+				return await HandlePolicyResultAsync(rejection, configureAwait, token)
+					.ConfigureAwait(configureAwait);
 			}
 
 			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token, configureAwait);
@@ -328,31 +257,17 @@ namespace PoliNorError
 				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
-			RateLimitResult acquire;
-			try
-			{
-				acquire = await _rateLimiter.TryAcquireAsync(token).ConfigureAwait(configureAwait);
-			}
-			catch (OperationCanceledException) when (token.IsCancellationRequested)
-			{
-				var canceledResult = PolicyResult<T>.InitByConfigureAwait(configureAwait);
-				canceledResult.SetCanceledEarly();
-				canceledResult.SetPolicyName(PolicyName);
-				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
-			}
-			catch (Exception ex)
-			{
-				var failedResult = PolicyResult<T>.InitByConfigureAwait(configureAwait);
-				failedResult.AddError(ex);
-				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
-				failedResult.SetPolicyName(PolicyName);
-				return await HandlePolicyResultAsync(failedResult, configureAwait, token).ConfigureAwait(configureAwait);
-			}
+			var acquisition = await TryAcquirePermitAsync(token, configureAwait)
+				.ConfigureAwait(configureAwait);
 
-			if (!acquire.IsPermitted)
+			if (!acquisition.IsPermitted)
 			{
-				var rejectedResult = PolicyResult<T>.InitByConfigureAwait(configureAwait).WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
-				return await HandlePolicyResultAsync(rejectedResult, configureAwait, token).ConfigureAwait(configureAwait);
+				var rejection = ToRejectionResult(
+					acquisition,
+					PolicyResult<T>.InitByConfigureAwait(configureAwait));
+
+				return await HandlePolicyResultAsync(rejection, configureAwait, token)
+					.ConfigureAwait(configureAwait);
 			}
 
 			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token, configureAwait);

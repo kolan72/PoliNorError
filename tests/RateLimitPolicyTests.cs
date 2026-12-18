@@ -412,7 +412,7 @@ namespace PoliNorError.Tests
 			});
 			var policy = new RateLimitPolicy(limiter);
 
-			var result = policy.Handle<int, string>(i => i.ToString(), 42);
+			var result = policy.Handle(i => i.ToString(), 42);
 
 			Assert.That(result.IsSuccess, Is.True);
 			Assert.That(result.Result, Is.EqualTo("42"));
@@ -426,7 +426,7 @@ namespace PoliNorError.Tests
 			var policy = new RateLimitPolicy(limiter);
 
 			bool ran = false;
-			var result = policy.Handle<int, string>(i =>
+			var result = policy.Handle(i =>
 			{
 				ran = true;
 				return i.ToString();
@@ -471,7 +471,7 @@ namespace PoliNorError.Tests
 				cts.Cancel();
 
 				bool ran = false;
-				var result = policy.Handle<int, string>(i =>
+				var result = policy.Handle(i =>
 				{
 					ran = true;
 					return i.ToString();
@@ -529,6 +529,71 @@ namespace PoliNorError.Tests
 			Assert.That(result.IsFailed, Is.True);
 			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
 			Assert.That(invoked, Is.False);
+		}
+
+		[Test]
+		public async Task Should_Return_CanceledResult_Async_When_LimiterThrowsOCE_WithCanceledToken()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				Task<RateLimitResult> acquire(CancellationToken token)
+				{
+					cts.Cancel();
+					throw new OperationCanceledException(token);
+				}
+				var policy = new RateLimitPolicy(new DelegateRateLimiter(acquire));
+
+				bool ran = false;
+				var result = await policy.HandleAsync(_ =>
+				{
+					ran = true;
+					return Task.CompletedTask;
+				}, token: cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.IsFailed, Is.False);
+				Assert.That(result.IsExecutionDenied(), Is.False);
+			}
+		}
+
+		[Test]
+		public async Task Should_Return_PolicyProcessorFailed_Async_When_LimiterThrowsOtherException()
+		{
+			var limiter = new DelegateRateLimiter(
+				(Func<CancellationToken, Task<RateLimitResult>>)(token => throw new InvalidOperationException("limiter failure")));
+			var policy = new RateLimitPolicy(limiter);
+
+			bool ran = false;
+			var result = await policy.HandleAsync(_ =>
+			{
+				ran = true;
+				return Task.CompletedTask;
+			});
+
+			Assert.That(ran, Is.False);
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.IsExecutionDenied(), Is.False);
+			Assert.That(result.LastError, Is.TypeOf<InvalidOperationException>());
+		}
+
+		[Test]
+		public void Should_Invoke_ResultHandler_When_LimiterFails()
+		{
+			bool handlerRan = false;
+			var limiter = new DelegateRateLimiter(
+				(Func<CancellationToken, RateLimitResult>)(_ => throw new InvalidOperationException("limiter failure")));
+			var policy = new RateLimitPolicy(limiter);
+			policy.AddPolicyResultHandler<bool>(_ => handlerRan = true);
+
+			bool ran = false;
+			var result = policy.Handle(() => ran = true);
+
+			Assert.That(ran, Is.False);
+			Assert.That(handlerRan, Is.True);
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
 		}
 	}
 }
