@@ -41,11 +41,55 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
-		public void Should_PolicyProcessor_Be_Null_For_Empty_PolicyCollection()
+		public void Should_PolicyProcessor_Be_NoOp_For_Empty_PolicyCollection()
 		{
 			IPolicyBase policyBase = PolicyCollection.Create();
 
-			Assert.That(policyBase.PolicyProcessor, Is.Null);
+			var processor = policyBase.PolicyProcessor;
+
+			Assert.That(processor, Is.Not.Null);
+			Assert.That(processor, Is.Empty);
+
+			processor.AddErrorProcessor(new BasicErrorProcessor(_ => { }));
+
+			Assert.That(processor, Is.Empty);
+		}
+
+		[Test]
+		public void Should_PolicyProcessor_Be_The_Same_Instance_For_Empty_PolicyCollection()
+		{
+			IPolicyBase policyBase = PolicyCollection.Create();
+
+			Assert.That(policyBase.PolicyProcessor, Is.SameAs(policyBase.PolicyProcessor));
+		}
+
+		[Test]
+		public void Should_PolicyProcessor_ErrorFilter_Configuration_Be_Discarded_For_Empty_PolicyCollections()
+		{
+			var first = ((IPolicyBase)PolicyCollection.Create()).PolicyProcessor;
+			var second = ((IPolicyBase)PolicyCollection.Create()).PolicyProcessor;
+
+			first.ErrorFilter.IncludeError<InvalidOperationException>();
+
+			Assert.That(second.ErrorFilter.IncludedErrorFilters, Is.Empty);
+			Assert.That(first.ErrorFilter.IncludedErrorFilters, Is.Empty);
+		}
+
+		[Test]
+		public void Should_PolicyProcessor_Be_NoOp_When_The_Last_Policy_Is_An_Empty_PolicyCollection()
+		{
+			IPolicyBase policyBase = PolicyCollection.Create().WithPolicy(PolicyCollection.Create());
+
+			Assert.That(policyBase.PolicyProcessor, Is.Not.Null);
+			Assert.That(policyBase.PolicyProcessor, Is.Empty);
+		}
+
+		[Test]
+		public void Should_WithErrorProcessorOf_Not_Throw_On_Empty_PolicyCollection_As_IPolicyBase()
+		{
+			IPolicyBase policyBase = PolicyCollection.Create();
+
+			Assert.DoesNotThrow(() => policyBase.WithErrorProcessorOf((Exception _) => { }));
 		}
 
 		[Test]

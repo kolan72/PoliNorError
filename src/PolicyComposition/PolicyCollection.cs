@@ -540,8 +540,10 @@ namespace PoliNorError
 		/// Gets the policy processor associated with the last policy in the collection.
 		/// Explicit <see cref="IPolicyBase"/> member: the collection itself has no processor;
 		/// use this only when the collection acts as a single policy.
+		/// For an empty collection (or when the last policy exposes no processor),
+		/// returns a stable no-op processor whose configuration is intentionally discarded.
 		/// </summary>
-		IPolicyProcessor IPolicyBase.PolicyProcessor => _policies.LastOrDefault()?.PolicyProcessor;
+		IPolicyProcessor IPolicyBase.PolicyProcessor => _policies.LastOrDefault()?.PolicyProcessor ?? EmptyPolicyProcessor.Instance;
 
 		/// <summary>
 		/// Gets the name used when this collection acts as an <see cref="IPolicyBase"/>.
