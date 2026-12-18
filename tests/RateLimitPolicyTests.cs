@@ -400,5 +400,135 @@ namespace PoliNorError.Tests
 			Assert.That(result.Result, Is.EqualTo(default(int)));
 			Assert.That(result.LastError, Is.TypeOf<InvalidOperationException>());
 		}
+
+		[Test]
+		public void Should_Execute_ParamDelegate_And_Consume_One_Permit_When_Permitted()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(() =>
+			{
+				acquired++;
+				return RateLimitResult.Permitted;
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			var result = policy.Handle<int, string>(i => i.ToString(), 42);
+
+			Assert.That(result.IsSuccess, Is.True);
+			Assert.That(result.Result, Is.EqualTo("42"));
+			Assert.That(acquired, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Return_DefaultResult_When_ParamHandleIsDenied()
+		{
+			var limiter = new DelegateRateLimiter(() => RateLimitResult.Denied(TimeSpan.FromSeconds(1)));
+			var policy = new RateLimitPolicy(limiter);
+
+			bool ran = false;
+			var result = policy.Handle<int, string>(i =>
+			{
+				ran = true;
+				return i.ToString();
+			}, 42);
+
+			Assert.That(ran, Is.False);
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.ExecutionDenied));
+			Assert.That(result.Result, Is.EqualTo(default(string)));
+		}
+
+		[Test]
+		public void Should_Return_DelegateIsNull_And_NoPermitConsumed_When_ParamDelegateIsNull()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(() =>
+			{
+				acquired++;
+				return RateLimitResult.Permitted;
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			var result = policy.Handle((Func<int, string>)null, 42);
+
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.DelegateIsNull));
+			Assert.That(acquired, Is.Zero);
+		}
+
+		[Test]
+		public void Should_Return_CanceledEarly_And_NoPermitConsumed_When_ParamTokenPreCanceled()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(() =>
+			{
+				acquired++;
+				return RateLimitResult.Permitted;
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			using (var cts = new CancellationTokenSource())
+			{
+				cts.Cancel();
+
+				bool ran = false;
+				var result = policy.Handle<int, string>(i =>
+				{
+					ran = true;
+					return i.ToString();
+				}, 42, cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.NoError, Is.True);
+				Assert.That(acquired, Is.Zero);
+			}
+		}
+
+		[Test]
+		public void Should_Pass_Param_To_TypedErrorProcessor_When_ParamHandle_Throws()
+		{
+			bool invoked = false;
+			int? capturedParam = null;
+			var processors = new PipelineErrorProcessors<int>();
+			processors.Add((Exception _, ProcessingErrorInfo<int> pi) =>
+			{
+				invoked = true;
+				capturedParam = pi.Param;
+			});
+
+			var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted));
+			foreach (var processor in processors)
+			{
+				policy.PolicyProcessor.WithErrorProcessor(processor);
+			}
+
+			var result = policy.Handle<int, string>(_ => throw new InvalidOperationException("boom"), 42);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.NoError, Is.False);
+			Assert.That(invoked, Is.True);
+			Assert.That(capturedParam, Is.EqualTo(42));
+		}
+
+		[Test]
+		public void Should_NotInvoke_TypedErrorProcessor_When_NonParamHandle_Throws()
+		{
+			bool invoked = false;
+			var processors = new PipelineErrorProcessors<int>();
+			processors.Add((Exception _, ProcessingErrorInfo<int> __) => invoked = true);
+
+			var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted));
+			foreach (var processor in processors)
+			{
+				policy.PolicyProcessor.WithErrorProcessor(processor);
+			}
+
+			var result = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(invoked, Is.False);
+		}
 	}
 }

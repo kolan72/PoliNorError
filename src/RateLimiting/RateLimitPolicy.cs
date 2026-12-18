@@ -184,6 +184,74 @@ namespace PoliNorError
 		}
 
 		/// <summary>
+		/// Attempts to acquire a permit and, when granted, executes the <paramref name="func"/> delegate with the <paramref name="param"/> argument.
+		/// </summary>
+		/// <remarks>
+		/// The <paramref name="param"/> value flows to typed error processors (<c>OnError</c> /
+		/// <c>ConfigureErrorProcessors</c>) as <see cref="ProcessingErrorInfo{TParam}.Param"/> on the permitted path.
+		/// A rate-limiting rejection bypasses error processors and leaves <see cref="PolicyResult{T}.Result"/> at its default value.
+		/// </remarks>
+		/// <typeparam name="TParam">The type of the parameter of <paramref name="func"/>.</typeparam>
+		/// <typeparam name="T">The type of the return value of <paramref name="func"/>.</typeparam>
+		/// <param name="func">The function to execute when the gate permits it.</param>
+		/// <param name="param">The parameter to pass to <paramref name="func"/>.</param>
+		/// <param name="token">The cancellation token to monitor for cancellation requests.</param>
+		/// <returns><see cref="PolicyResult{T}"/>; a rejection is failed with <see cref="PolicyResultFailedReason.ExecutionDenied"/> and leaves <see cref="PolicyResult{T}.Result"/> at its default value; a filter-matched delegate exception is handled and failed with <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>.</returns>
+		public PolicyResult<T> Handle<TParam, T>(Func<TParam, T> func, TParam param, CancellationToken token = default)
+		{
+			if (func == null)
+			{
+				return NoDelegateResult<T>(token);
+			}
+
+			if (HasPolicyWrapperFactory)
+			{
+				return Handle(func.Apply(param), token);
+			}
+
+			ThrowIfProcessorIsNotDefault(out SimplePolicyProcessor processor);
+
+			if (token.IsCancellationRequested)
+			{
+				var canceledResult = processor.Execute(func, param, token);
+				canceledResult.SetPolicyName(PolicyName);
+				return HandlePolicyResult(canceledResult, token);
+			}
+
+			RateLimitResult acquire;
+			try
+			{
+				acquire = _rateLimiter.TryAcquire(token);
+			}
+			catch (OperationCanceledException) when (token.IsCancellationRequested)
+			{
+				var canceledResult = PolicyResult<T>.ForSync();
+				canceledResult.SetCanceledEarly();
+				canceledResult.SetPolicyName(PolicyName);
+				return HandlePolicyResult(canceledResult, token);
+			}
+			catch (Exception ex)
+			{
+				var failedResult = PolicyResult<T>.ForSync();
+				failedResult.AddError(ex);
+				failedResult.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
+				failedResult.SetPolicyName(PolicyName);
+				return HandlePolicyResult(failedResult, token);
+			}
+
+			if (!acquire.IsPermitted)
+			{
+				var rejectedResult = PolicyResult<T>.ForSync().WithRateLimitRejectionAndPolicyNameFrom(acquire, PolicyName);
+				return HandlePolicyResult(rejectedResult, token);
+			}
+
+			var result = processor.Execute(func, param, token)
+						  .SetPolicyName(PolicyName);
+
+			return HandlePolicyResult(result, token);
+		}
+
+		/// <summary>
 		/// Attempts to acquire a permit asynchronously and, when granted, executes the <paramref name="func"/> delegate.
 		/// </summary>
 		/// <param name="func">The asynchronous action to execute when the gate permits it.</param>
@@ -492,6 +560,11 @@ namespace PoliNorError
 		public RateLimitPolicy AddPolicyResultHandler<T>(Func<PolicyResult<T>, CancellationToken, Task> func)
 		{
 			return this.AddHandlerForPolicyResult(func);
+		}
+
+		private void ThrowIfProcessorIsNotDefault(out SimplePolicyProcessor proc)
+		{
+			ThrowHelper.ThrowIfNotImplemented(_simpleProcessor, out proc);
 		}
 	}
 }

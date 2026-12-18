@@ -356,6 +356,7 @@ namespace PoliNorError.Tests
             Assert.That(error.Message, Does.Contain("RetryPolicy"));
             Assert.That(error.Message, Does.Contain("FallbackPolicy"));
             Assert.That(error.Message, Does.Contain("SimplePolicy"));
+            Assert.That(error.Message, Does.Contain("RateLimitPolicy"));
         }
 
         [Test]
@@ -400,14 +401,102 @@ namespace PoliNorError.Tests
 			var simpleResult = PipelineFuncBuilder.StartWith((Func<int, string>)func).Build()(1, CancellationToken.None);
             var retryResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new RetryPolicy(1)).Build()(1, CancellationToken.None);
             var fallbackResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new FallbackPolicy().WithFallbackFunc(() => "fallback")).Build()(1, CancellationToken.None);
+            var rateLimitResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted))).Build()(1, CancellationToken.None);
 
             // Assert
-            foreach (var result in new[] { simpleResult, retryResult, fallbackResult })
+            foreach (var result in new[] { simpleResult, retryResult, fallbackResult, rateLimitResult })
             {
                 Assert.That(result.IsFailed, Is.False);
                 Assert.That(result.Result, Is.EqualTo("1"));
                 Assert.That(result.FailedPolicyResult?.FailedReason, Is.Not.EqualTo(PolicyResultFailedReason.UnsupportedPolicy));
             }
+        }
+
+        [Test]
+        public void Should_Return_Failure_And_NotExecute_NextStep_When_RateLimitPolicy_Denied()
+        {
+            // Arrange
+            var secondStepExecuted = false;
+            int func(int i) => i;
+            var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Denied()));
+            var pipeline = PipelineFuncBuilder
+                            .StartWith((Func<int, int>)func, policy)
+                            .AddFunc(x =>
+                            {
+                                secondStepExecuted = true;
+                                return x.ToString();
+                            })
+                            .Build();
+
+            // Act
+            var result = pipeline(1, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.ExecutionDenied));
+            Assert.That(result.IsCanceled, Is.False);
+            Assert.That(result.Result, Is.EqualTo(default(string)));
+            Assert.That(secondStepExecuted, Is.False);
+        }
+
+        [Test]
+        public void Should_Invoke_OnError_With_StepInput_Param_On_RateLimitedStep_Exception()
+        {
+            // Arrange
+            ProcessingErrorInfo<int> capturedInfo = null;
+			string func(int _)
+			{
+				throw new InvalidOperationException("boom");
+			}
+
+			var pipeline = PipelineFuncBuilder
+                            .StartWith((Func<int, string>)func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted)))
+                            .OnError((_, pi) => capturedInfo = pi)
+                            .Build();
+
+            // Act
+            var result = pipeline(7, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(capturedInfo, Is.Not.Null);
+            Assert.That(capturedInfo.Param, Is.EqualTo(7));
+        }
+
+        [Test]
+        public void Should_NotInvoke_OnError_When_RateLimitPolicy_Rejects()
+        {
+            // Arrange
+            var onErrorInvoked = false;
+            string func(int i) => i.ToString();
+            var pipeline = PipelineFuncBuilder
+                            .StartWith((Func<int, string>)func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Denied())))
+                            .OnError((_, __) => onErrorInvoked = true)
+                            .Build();
+
+            // Act
+            var result = pipeline(7, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.True);
+            Assert.That(result.FailedPolicyResult.IsExecutionDenied(), Is.True);
+            Assert.That(onErrorInvoked, Is.False);
+        }
+
+        [Test]
+        public void Should_Succeed_When_ComposedRetryThenRateLimitPolicy_Used_As_StepPolicy()
+        {
+            // Arrange
+            string func(int i) => i.ToString();
+            var composedPolicy = new RetryPolicy(1).Then(new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted)));
+            var pipeline = PipelineFuncBuilder.StartWith((Func<int, string>)func, composedPolicy).Build();
+
+            // Act
+            var result = pipeline(5, CancellationToken.None);
+
+            // Assert
+            Assert.That(result.IsFailed, Is.False);
+            Assert.That(result.Result, Is.EqualTo("5"));
         }
 
         [Test]
