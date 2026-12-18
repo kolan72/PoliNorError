@@ -969,7 +969,7 @@ Furthermore, with the `PolicyCollection` :
 
 The `PolicyCollection` class has the same options for filtering errors and adding `PolicyResult` handlers as the `PolicyDelegateCollection` class.  
 
-`PolicyCollection` is primarily a composition of policies, **not a policy itself**. It implements `IPolicyBase` **explicitly** — the adapter members `Handle`, `HandleAsync`, `PolicyProcessor` and `PolicyName` are available only through an `IPolicyBase`-typed reference, where they treat the whole collection as a single policy (returning the last policy's `PolicyResult` and stamping it with the collection-level name). The public surface of `PolicyCollection` is the fluent builder (`WithPolicy`, `WithRetry`, ...) plus `HandleDelegate(Async)`, which runs a common delegate through every policy and keeps the inner policies' own names on the results. To name the collection for the adapter role, use the public `WithPolicyName` builder step:
+`PolicyCollection` is primarily a composition of policies, **not a policy itself**. It implements `IPolicyBase` **explicitly** — the adapter members `Handle`, `HandleAsync`, `PolicyProcessor` and `PolicyName` are available only through an `IPolicyBase`-typed reference, where they treat the whole collection as a single policy (returning the last policy's `PolicyResult` and stamping it with the collection-level name). For an empty collection, the adapter `PolicyProcessor` is a stable no-op processor: it enumerates no error processors, ignores added error processors, and discards filter configuration. The public surface of `PolicyCollection` is the fluent builder (`WithPolicy`, `WithRetry`, ...) plus `HandleDelegate(Async)`, which runs a common delegate through every policy and keeps the inner policies' own names on the results. To name the collection for the adapter role, use the public `WithPolicyName` builder step:
 
 ```csharp
 var collection = PolicyCollection.Create()
@@ -1545,7 +1545,7 @@ The default value of `CancellationType` as a method argument is the `Precancelab
 
 Note that the methods named `...ForAll(...)` of the `PolicyCollection` and `PolicyDelegateCollection` classes set the common filter or handler  only for elements that have already been added to the collection, not for items that will be added later.  
 
-Calling collections methods that add a filter or handler to a policy if the collection is empty will have no effect.  
+Calling collections methods that add a filter or handler to a policy if the collection is empty will have no effect. For the same reason, `IPolicyBase.PolicyProcessor` returns a stable no-op processor for an empty collection — it enumerates no error processors and ignores configuration sent to it.  
 
 Note that collections methods such as `AddPolicyResultHandler..` or `IncludeErrorForAll` change existing policies, so you should create a policy for collection in-place or avoid using it elsewhere besides collection. For adding library policies to a collection the recommended approach is to use `With...`*`PolicyName`* shorthand methods.
 
