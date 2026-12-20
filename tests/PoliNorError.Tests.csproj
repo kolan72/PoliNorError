@@ -141,11 +141,14 @@
     <Compile Include="ICanAddErrorFilterTests.cs" />
     <Compile Include="InnerErrorProcessorTests.cs" />
     <Compile Include="InnerExceptionChainErrorProcessorTests.cs" />
+    <Compile Include="AsyncPipelineFuncBuilderTests.cs" />
+    <Compile Include="AsyncPipelineFuncBuilderPolicyTests.cs" />
     <Compile Include="PipelineFuncBuilderAddFuncWithInfiniteRetryTests.cs" />
     <Compile Include="PipelineFuncBuilderPolicyTests.cs" />
     <Compile Include="PipelineFuncBuilderStartWithInfiniteRetryTests.cs" />
     <Compile Include="PipelineFuncBuilderTests.cs" />
     <Compile Include="PipelineFuncExtensionsTests.cs" />
+    <Compile Include="PipelineFuncExtensionsAsyncTests.cs" />
     <Compile Include="PolicyDelegateCollectionRegistrarTWithInnerErrorProcessorTests.cs" />
     <Compile Include="PolicyDelegateCollectionRegistrarWithInnerErrorProcessorTests.cs" />
     <Compile Include="PolicyDelegateCollectionRegistrarTWithTypedErrorProcessorTests.cs" />
