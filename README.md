@@ -1458,6 +1458,35 @@ return Ok(result.Result.ConfirmationNumber);
 - **Fluent API**: Readable, declarative pipeline construction
 - **Cancellation Support**: Built-in cancellation token support
 
+### Async PipelineFuncBuilder
+
+The `AsyncPipelineFuncBuilder` provides the same fluent pipeline model for asynchronous functions. Each step is a `Func<TIn, CancellationToken, Task<TOut>>`, and `Build()` returns `Func<TIn, CancellationToken, Task<PipelineResult<TOut>>>`:
+
+```csharp
+var pipeline = AsyncPipelineFuncBuilder
+	.StartWith<string, int>(async (s, ct) =>
+	{
+		await Task.Yield();
+		return s.Length;
+	})
+	.AddFunc(async (length, ct) =>
+	{
+		await Task.Delay(1, ct);
+		return length * 2;
+	})
+	.OnError(async (ex, pi) =>
+	{
+		await Task.CompletedTask;
+		logger.LogError(ex, "Error at async step with input: {Input}", pi.Param);
+	})
+	.Build();
+
+var result = await pipeline("hello", CancellationToken.None);
+// result.Result == 10
+```
+
+Async pipelines currently support `SimplePolicy`, `RetryPolicy`, and `FallbackPolicy`; `RateLimitPolicy` is not supported for async pipeline steps yet. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
+
 ### Calling Func and Action delegates in a resilient manner
 There are delegate extension methods that allow aforementioned delegates to be called in a resilient manner.  
 Each method calls corresponding policy method behind the scenes.  
@@ -1647,6 +1676,7 @@ When choosing between the composition tools, this table is a fast way to orient:
 | One delegate, N retry/fallback strategies | `PolicyCollection` + `HandleDelegate` |
 | Same, but injectable handler | `collection.BuildCollectionHandlerFor(...)` |
 | Typed multi-step transform with policies per step | `PipelineFuncBuilder` |
+| Async multi-step transform with policies per step | `AsyncPipelineFuncBuilder` |
 | Outer retry/fallback over a whole collection | `collection.Then(new RetryPolicy(...))` / `.WrapUp(...)` |
 | Per-step error processors in a typed pipeline | `PipelineFuncBuilder.ConfigureErrorProcessors` / `OnError` |
 
