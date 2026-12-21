@@ -2,6 +2,7 @@ using NUnit.Framework;
 using System;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace PoliNorError.Tests
 {
@@ -235,6 +236,28 @@ namespace PoliNorError.Tests
 
 			Assert.That(directResult.IsFailed, Is.False);
 			Assert.That(directResult.Result, Is.EqualTo("7"));
+		}
+
+		[Test]
+		public async Task Should_BeAccepted_As_RateLimitPolicy_By_AsyncPipelineFuncBuilder_And_ToPipelineFuncAsync()
+		{
+			Func<int, CancellationToken, Task<string>> func = (i, _) => Task.FromResult(i.ToString());
+			int acquired = 0;
+			var wrapped = new SimplePolicy().WrapWithRateLimit(PermittedLimiter(() => acquired++));
+
+			var pipeline = AsyncPipelineFuncBuilder.StartWith(func, wrapped).Build();
+			var pipelineResult = await pipeline(5, CancellationToken.None);
+
+			Assert.That(pipelineResult.IsFailed, Is.False);
+			Assert.That(pipelineResult.Result, Is.EqualTo("5"));
+			Assert.That(acquired, Is.EqualTo(1));
+
+			var toPipelineFunc = func.ToPipelineFuncAsync(wrapped);
+			var directResult = await toPipelineFunc(7, CancellationToken.None);
+
+			Assert.That(directResult.IsFailed, Is.False);
+			Assert.That(directResult.Result, Is.EqualTo("7"));
+			Assert.That(acquired, Is.EqualTo(2));
 		}
 	}
 }

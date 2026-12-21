@@ -167,7 +167,7 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
-		public async Task Should_ToPipelineFuncAsync_Return_Failure_For_RateLimitPolicy()
+		public async Task Should_ToPipelineFuncAsync_Support_RateLimitPolicy_When_Permitted()
 		{
 			// Arrange
 			Func<int, CancellationToken, Task<string>> func = async (i, _) =>
@@ -182,15 +182,79 @@ namespace PoliNorError.Tests
 			var result = await pipelineFunc(1, CancellationToken.None);
 
 			// Assert
+			Assert.That(result.IsFailed, Is.False);
+			Assert.That(result.Result, Is.EqualTo("1"));
+		}
+
+		[Test]
+		public async Task Should_ToPipelineFuncAsync_Return_Failure_For_RateLimitPolicy_When_Denied()
+		{
+			// Arrange
+			bool executed = false;
+			Func<int, CancellationToken, Task<string>> func = async (i, _) =>
+			{
+				await Task.Delay(1);
+				executed = true;
+				return i.ToString();
+			};
+			var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Denied()));
+
+			// Act
+			var pipelineFunc = func.ToPipelineFuncAsync(policy);
+			var result = await pipelineFunc(1, CancellationToken.None);
+
+			// Assert
+			Assert.That(executed, Is.False);
 			Assert.That(result.IsFailed, Is.True);
 			Assert.That(result.IsCanceled, Is.False);
 			Assert.That(result.Result, Is.EqualTo(default(string)));
-			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.UnsupportedPolicy));
+			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.ExecutionDenied));
+			Assert.That(result.FailedPolicyResult.IsExecutionDenied(), Is.True);
+		}
 
-			var error = result.FailedPolicyResult.LastError;
-			Assert.That(error, Is.TypeOf<NotSupportedException>());
-			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy and SimplePolicy."));
-			Assert.That(error.Message, Does.Contain("Got: RateLimitPolicy."));
+		[Test]
+		public async Task Should_Invoke_OnError_With_StepInput_Param_On_RateLimitedAsyncStep_Exception()
+		{
+			// Arrange
+			ProcessingErrorInfo<int> capturedInfo = null;
+			Func<int, CancellationToken, Task<string>> func = async (_, __) =>
+			{
+				await Task.Delay(1);
+				throw new InvalidOperationException("boom");
+			};
+
+			var pipeline = AsyncPipelineFuncBuilder
+							.StartWith(func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted)))
+							.OnError((_, pi) => capturedInfo = pi)
+							.Build();
+
+			// Act
+			var result = await pipeline(7, CancellationToken.None);
+
+			// Assert
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(capturedInfo, Is.Not.Null);
+			Assert.That(capturedInfo.Param, Is.EqualTo(7));
+		}
+
+		[Test]
+		public async Task Should_NotInvoke_OnError_When_RateLimitPolicy_Rejects_Async()
+		{
+			// Arrange
+			var onErrorInvoked = false;
+			Func<int, CancellationToken, Task<string>> func = (i, _) => Task.FromResult(i.ToString());
+			var pipeline = AsyncPipelineFuncBuilder
+							.StartWith(func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Denied())))
+							.OnError((_, __) => onErrorInvoked = true)
+							.Build();
+
+			// Act
+			var result = await pipeline(7, CancellationToken.None);
+
+			// Assert
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedPolicyResult.IsExecutionDenied(), Is.True);
+			Assert.That(onErrorInvoked, Is.False);
 		}
 
 		[Test]
@@ -214,7 +278,7 @@ namespace PoliNorError.Tests
 
 			var error = result.FailedPolicyResult.LastError;
 			Assert.That(error, Is.TypeOf<NotSupportedException>());
-			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy and SimplePolicy."));
+			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy and RateLimitPolicy."));
 			Assert.That(error.Message, Does.Contain("Got: PolicyCollection."));
 		}
 
@@ -239,7 +303,7 @@ namespace PoliNorError.Tests
 
 			var error = result.FailedPolicyResult.LastError;
 			Assert.That(error, Is.TypeOf<NotSupportedException>());
-			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy and SimplePolicy."));
+			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy and RateLimitPolicy."));
 			Assert.That(error.Message, Does.Contain("Got: null."));
 		}
 

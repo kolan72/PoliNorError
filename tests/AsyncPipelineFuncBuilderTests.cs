@@ -212,16 +212,16 @@ namespace PoliNorError.Tests
 			CancellationToken receivedToken = default;
 			ProcessingErrorInfo<int> receivedInfo = null;
 
-			Func<int, CancellationToken, Task<int>> func = async (_, __) =>
+			async Task<int> func(int _, CancellationToken __)
 			{
 				await Task.Delay(1);
 				throw expected;
-			};
+			}
 
 			using (var cts = new CancellationTokenSource())
 			{
 				var pipeline = AsyncPipelineFuncBuilder
-					.StartWith(func)
+					.StartWith((Func<int, CancellationToken, Task<int>>)func)
 					.OnError(async (Exception _, ProcessingErrorInfo<int> info, CancellationToken token) =>
 					{
 						await Task.Delay(1);
@@ -340,7 +340,7 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
-		public async Task Should_Return_FailedResult_And_NotExecuteSteps_When_RateLimitPolicy_Used()
+		public async Task Should_ExecuteSteps_When_RateLimitPolicy_Used_And_Permitted()
 		{
 			// Arrange
 			bool firstStepExecuted = false;
@@ -367,10 +367,44 @@ namespace PoliNorError.Tests
 			var result = await pipeline(1, CancellationToken.None);
 
 			// Assert
+			Assert.That(result.IsFailed, Is.False);
+			Assert.That(result.Result, Is.EqualTo("1"));
+			Assert.That(firstStepExecuted, Is.True);
+			Assert.That(secondStepExecuted, Is.True);
+		}
+
+		[Test]
+		public async Task Should_Return_FailedResult_And_NotExecuteSteps_When_RateLimitPolicy_Denied()
+		{
+			// Arrange
+			bool firstStepExecuted = false;
+			bool secondStepExecuted = false;
+			async Task<int> func(int x, CancellationToken _)
+			{
+				await Task.Delay(1);
+				firstStepExecuted = true;
+				return x;
+			}
+			var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Denied()));
+
+			// Act
+			var pipeline = AsyncPipelineFuncBuilder
+				.StartWith((Func<int, CancellationToken, Task<int>>)func, policy)
+				.AddFunc(async (x, _) =>
+				{
+					await Task.Delay(1);
+					secondStepExecuted = true;
+					return x.ToString();
+				})
+				.Build();
+
+			var result = await pipeline(1, CancellationToken.None);
+
+			// Assert
 			Assert.That(result.IsFailed, Is.True);
 			Assert.That(result.IsCanceled, Is.False);
-			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.UnsupportedPolicy));
-			Assert.That(result.FailedPolicyResult.LastError, Is.TypeOf<NotSupportedException>());
+			Assert.That(result.FailedPolicyResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.ExecutionDenied));
+			Assert.That(result.FailedPolicyResult.IsExecutionDenied(), Is.True);
 			Assert.That(firstStepExecuted, Is.False);
 			Assert.That(secondStepExecuted, Is.False);
 		}

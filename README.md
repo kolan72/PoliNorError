@@ -1485,7 +1485,7 @@ var result = await pipeline("hello", CancellationToken.None);
 // result.Result == 10
 ```
 
-Async pipelines currently support `SimplePolicy`, `RetryPolicy`, and `FallbackPolicy`; `RateLimitPolicy` is not supported for async pipeline steps yet. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
+Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, and `RateLimitPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
 
 ### Calling Func and Action delegates in a resilient manner
 There are delegate extension methods that allow aforementioned delegates to be called in a resilient manner.  

@@ -489,12 +489,14 @@ namespace PoliNorError.Tests
 		{
 			bool invoked = false;
 			int? capturedParam = null;
-			var processors = new PipelineErrorProcessors<int>();
-			processors.Add((Exception _, ProcessingErrorInfo<int> pi) =>
+			var processors = new PipelineErrorProcessors<int>
 			{
-				invoked = true;
-				capturedParam = pi.Param;
-			});
+				(Exception _, ProcessingErrorInfo<int> pi) =>
+				{
+					invoked = true;
+					capturedParam = pi.Param;
+				}
+			};
 
 			var policy = new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted));
 			foreach (var processor in processors)
@@ -594,6 +596,154 @@ namespace PoliNorError.Tests
 			Assert.That(handlerRan, Is.True);
 			Assert.That(result.IsFailed, Is.True);
 			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+		}
+
+		[Test]
+		public async Task Should_Execute_AsyncParamDelegate_And_Consume_One_Permit_When_Permitted()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(_ =>
+			{
+				acquired++;
+				return Task.FromResult(RateLimitResult.Permitted);
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			var result = await policy.HandleAsync(async (i, _) =>
+			{
+				await Task.Delay(1);
+				return i.ToString();
+			}, 42, CancellationToken.None);
+
+			Assert.That(result.IsSuccess, Is.True);
+			Assert.That(result.Result, Is.EqualTo("42"));
+			Assert.That(acquired, Is.EqualTo(1));
+		}
+
+		[TestCase(true)]
+		[TestCase(false)]
+		public async Task Should_Execute_AsyncParamDelegate_WithConfigureAwait_And_Consume_One_Permit_When_Permitted(bool configureAwait)
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(_ =>
+			{
+				acquired++;
+				return Task.FromResult(RateLimitResult.Permitted);
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			var result = await policy.HandleAsync(async (i, _) =>
+			{
+				await Task.Delay(1);
+				return i.ToString();
+			}, 42, configureAwait, CancellationToken.None);
+
+			Assert.That(result.IsSuccess, Is.True);
+			Assert.That(result.Result, Is.EqualTo("42"));
+			Assert.That(acquired, Is.EqualTo(1));
+		}
+
+		[Test]
+		public async Task Should_Return_DefaultResult_Async_When_ParamHandleIsDenied()
+		{
+			var limiter = new DelegateRateLimiter(
+				_ => Task.FromResult(RateLimitResult.Denied(TimeSpan.FromSeconds(1))));
+			var policy = new RateLimitPolicy(limiter);
+
+			bool ran = false;
+			var result = await policy.HandleAsync(async (i, _) =>
+			{
+				await Task.Delay(1);
+				ran = true;
+				return i.ToString();
+			}, 42, CancellationToken.None);
+
+			Assert.That(ran, Is.False);
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.ExecutionDenied));
+			Assert.That(result.IsExecutionDenied(), Is.True);
+			Assert.That(result.Result, Is.EqualTo(default(string)));
+		}
+
+		[Test]
+		public async Task Should_Return_DelegateIsNull_Async_And_NoPermitConsumed_When_ParamDelegateIsNull()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(() =>
+			{
+				acquired++;
+				return RateLimitResult.Permitted;
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			var result = await policy.HandleAsync((Func<int, CancellationToken, Task<string>>)null, 42, CancellationToken.None);
+
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.DelegateIsNull));
+			Assert.That(acquired, Is.Zero);
+		}
+
+		[Test]
+		public async Task Should_Return_CanceledEarly_Async_And_NoPermitConsumed_When_ParamTokenPreCanceled()
+		{
+			int acquired = 0;
+			var limiter = new DelegateRateLimiter(() =>
+			{
+				acquired++;
+				return RateLimitResult.Permitted;
+			});
+			var policy = new RateLimitPolicy(limiter);
+
+			using (var cts = new CancellationTokenSource())
+			{
+				cts.Cancel();
+
+				bool ran = false;
+				var result = await policy.HandleAsync(async (i, _) =>
+				{
+					await Task.Delay(1);
+					ran = true;
+					return i.ToString();
+				}, 42, cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.NoError, Is.True);
+				Assert.That(acquired, Is.Zero);
+			}
+		}
+
+		[Test]
+		public async Task Should_Pass_Param_To_TypedErrorProcessor_When_AsyncParamHandle_Throws()
+		{
+			bool invoked = false;
+			int? capturedParam = null;
+			var processors = new PipelineErrorProcessors<int>();
+			processors.Add((Exception _, ProcessingErrorInfo<int> pi) =>
+			{
+				invoked = true;
+				capturedParam = pi.Param;
+			});
+
+			var policy = new RateLimitPolicy(new DelegateRateLimiter(
+				_ => Task.FromResult(RateLimitResult.Permitted)));
+			foreach (var processor in processors)
+			{
+				policy.PolicyProcessor.WithErrorProcessor(processor);
+			}
+
+			async Task<string> func(int _, CancellationToken __)
+			{
+				await Task.Delay(1);
+				throw new InvalidOperationException("boom");
+			}
+
+			var result = await policy.HandleAsync(func, 42, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.NoError, Is.False);
+			Assert.That(invoked, Is.True);
+			Assert.That(capturedParam, Is.EqualTo(42));
 		}
 	}
 }

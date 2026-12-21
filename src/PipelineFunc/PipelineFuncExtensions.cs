@@ -126,7 +126,7 @@ namespace PoliNorError
 		/// <typeparam name="TIn">The input type accepted by the function.</typeparam>
 		/// <typeparam name="TOut">The output type returned by the function.</typeparam>
 		/// <param name="func">The asynchronous function to be executed under the policy.</param>
-		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, or <see cref="SimplePolicy"/>) that governs execution of <paramref name="func"/>.</param>
+		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, <see cref="SimplePolicy"/>, or <see cref="RateLimitPolicy"/>) that governs execution of <paramref name="func"/>.</param>
 		/// <returns>
 		/// A <c>Func&lt;TIn, CancellationToken, Task&lt;PipelineResult&lt;TOut&gt;&gt;&gt;</c> that asynchronously executes <paramref name="func"/>
 		/// through <paramref name="policy"/> and returns a <see cref="PipelineResult{TOut}"/> representing
@@ -137,7 +137,6 @@ namespace PoliNorError
 		/// including a failure set by a policy result handler), is canceled, or, for a
 		/// <see cref="SimplePolicy"/>, records an error even though the policy handled it
 		/// (<see cref="PolicyResult.NoError"/> is <see langword="false"/>).
-		/// <see cref="RateLimitPolicy"/> is not supported for asynchronous pipelines.
 		/// </remarks>
 		internal static Func<TIn, CancellationToken, Task<PipelineResult<TOut>>> ToPipelineFuncAsync<TIn, TOut>(this Func<TIn, CancellationToken, Task<TOut>> func, IPolicyBase policy)
 		{
@@ -157,9 +156,13 @@ namespace PoliNorError
 					handler = (t, ct) => sp.HandleAsync(func, t, configureAwait: false, ct);
 					isSimplePolicy = true;
 					break;
+				case RateLimitPolicy rlp:
+					handler = (t, ct) => rlp.HandleAsync(func, t, configureAwait: false, ct);
+					isSimplePolicy = false;
+					break;
 				default:
 					var notSupportedError = new NotSupportedException(
-						$"Async pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)} and {nameof(SimplePolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
+						$"Async pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)}, {nameof(SimplePolicy)} and {nameof(RateLimitPolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
 					return (_, __) => Task.FromResult(PipelineResult<TOut>.Failure(new PolicyResult().SetFailedWithError(notSupportedError, PolicyResultFailedReason.UnsupportedPolicy)));
 			}
 

@@ -278,6 +278,77 @@ namespace PoliNorError
 		}
 
 		/// <summary>
+		/// Attempts to acquire a permit asynchronously and, when granted, executes the <paramref name="func"/> delegate with the <paramref name="param"/> argument.
+		/// </summary>
+		/// <remarks>
+		/// The <paramref name="param"/> value flows to typed error processors (<c>OnError</c> /
+		/// <c>ConfigureErrorProcessors</c>) as <see cref="ProcessingErrorInfo{TParam}.Param"/> on the permitted path.
+		/// A rate-limiting rejection bypasses error processors and leaves <see cref="PolicyResult{T}.Result"/> at its default value.
+		/// </remarks>
+		/// <typeparam name="TParam">The type of the parameter of <paramref name="func"/>.</typeparam>
+		/// <typeparam name="T">The type of the return value of <paramref name="func"/>.</typeparam>
+		/// <param name="func">The asynchronous function to execute when the gate permits it.</param>
+		/// <param name="param">The parameter to pass to <paramref name="func"/>.</param>
+		/// <param name="token">The cancellation token to monitor for cancellation requests.</param>
+		/// <returns>A task that yields a <see cref="PolicyResult{T}"/>; a rejection is failed with <see cref="PolicyResultFailedReason.ExecutionDenied"/> and leaves <see cref="PolicyResult{T}.Result"/> at its default value; a filter-matched delegate exception is handled and failed with <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>.</returns>
+		public Task<PolicyResult<T>> HandleAsync<TParam, T>(Func<TParam, CancellationToken, Task<T>> func, TParam param, CancellationToken token)
+		{
+			return HandleAsync(func, param, false, token);
+		}
+
+		/// <summary>
+		/// Attempts to acquire a permit asynchronously and, when granted, executes the <paramref name="func"/> delegate with the <paramref name="param"/> argument.
+		/// </summary>
+		/// <remarks>
+		/// The <paramref name="param"/> value flows to typed error processors (<c>OnError</c> /
+		/// <c>ConfigureErrorProcessors</c>) as <see cref="ProcessingErrorInfo{TParam}.Param"/> on the permitted path.
+		/// A rate-limiting rejection bypasses error processors and leaves <see cref="PolicyResult{T}.Result"/> at its default value.
+		/// </remarks>
+		/// <typeparam name="TParam">The type of the parameter of <paramref name="func"/>.</typeparam>
+		/// <typeparam name="T">The type of the return value of <paramref name="func"/>.</typeparam>
+		/// <param name="func">The asynchronous function to execute when the gate permits it.</param>
+		/// <param name="param">The parameter to pass to <paramref name="func"/>.</param>
+		/// <param name="configureAwait">Whether to configure await for the async operation.</param>
+		/// <param name="token">The cancellation token to monitor for cancellation requests.</param>
+		/// <returns>A task that yields a <see cref="PolicyResult{T}"/>; a rejection is failed with <see cref="PolicyResultFailedReason.ExecutionDenied"/> and leaves <see cref="PolicyResult{T}.Result"/> at its default value; a filter-matched delegate exception is handled and failed with <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>.</returns>
+		public async Task<PolicyResult<T>> HandleAsync<TParam, T>(Func<TParam, CancellationToken, Task<T>> func, TParam param, bool configureAwait, CancellationToken token)
+		{
+			if (func == null)
+			{
+				return await NoDelegateResultAsync<T>(configureAwait, token).ConfigureAwait(configureAwait);
+			}
+
+			if (HasPolicyWrapperFactory)
+			{
+				return await HandleAsync(func.Apply(param), configureAwait, token).ConfigureAwait(configureAwait);
+			}
+
+			ThrowIfProcessorIsNotDefault(out SimplePolicyProcessor processor);
+
+			if (token.IsCancellationRequested)
+			{
+				var canceledResult = await processor.ExecuteAsync(func, param, configureAwait, token).ConfigureAwait(configureAwait);
+				canceledResult.SetPolicyName(PolicyName);
+				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
+			}
+
+			var acquisition = await TryAcquirePermitAsync(token, configureAwait).ConfigureAwait(configureAwait);
+			if (!acquisition.IsPermitted)
+			{
+				var rejection = ToRejectionResult(
+					acquisition,
+					PolicyResult<T>.InitByConfigureAwait(configureAwait));
+
+				return await HandlePolicyResultAsync(rejection, configureAwait, token).ConfigureAwait(configureAwait);
+			}
+
+			var result = (await processor.ExecuteAsync(func, param, configureAwait, token).ConfigureAwait(configureAwait))
+							  .SetPolicyName(PolicyName);
+
+			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
+		}
+
+		/// <summary>
 		/// Includes a specific exception type with an optional predicate for filtering.
 		/// </summary>
 		/// <remarks>
