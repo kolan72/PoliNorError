@@ -227,7 +227,7 @@ namespace PoliNorError
 			/// </summary>
 			Canceled,
 			/// <summary>
-			/// The processor's operation faulted with an exception.
+			/// The processor's operation faulted with an exception. A faulted processor does not stop processing — remaining error processors are still invoked.
 			/// </summary>
 			Faulted
 		}

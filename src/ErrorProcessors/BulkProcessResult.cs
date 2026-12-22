@@ -33,6 +33,7 @@ namespace PoliNorError
 
 			/// <summary>
 			/// Gets a collection of exceptions that occurred within the error processors.
+			/// These errors are surfaced on the <see cref="PolicyResult"/> as <see cref="CatchBlockException"/>s with source <see cref="CatchBlockExceptionSource.ErrorProcessor"/>.
 			/// </summary>
 			public IEnumerable<ErrorProcessorException> ProcessErrors => _processErrors;
 
