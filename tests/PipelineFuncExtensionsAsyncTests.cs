@@ -278,7 +278,7 @@ namespace PoliNorError.Tests
 
 			var error = result.FailedPolicyResult.LastError;
 			Assert.That(error, Is.TypeOf<NotSupportedException>());
-			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy and RateLimitPolicy."));
+			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy, RateLimitPolicy and CircuitBreakerPolicy."));
 			Assert.That(error.Message, Does.Contain("Got: PolicyCollection."));
 		}
 
@@ -303,7 +303,7 @@ namespace PoliNorError.Tests
 
 			var error = result.FailedPolicyResult.LastError;
 			Assert.That(error, Is.TypeOf<NotSupportedException>());
-			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy and RateLimitPolicy."));
+			Assert.That(error.Message, Does.Contain("Async pipelines support only RetryPolicy, FallbackPolicy, SimplePolicy, RateLimitPolicy and CircuitBreakerPolicy."));
 			Assert.That(error.Message, Does.Contain("Got: null."));
 		}
 

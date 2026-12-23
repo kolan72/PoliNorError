@@ -1485,7 +1485,7 @@ var result = await pipeline("hello", CancellationToken.None);
 // result.Result == 10
 ```
 
-Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, and `RateLimitPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
+Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, and `CircuitBreakerPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
 
 ### Calling Func and Action delegates in a resilient manner
 There are delegate extension methods that allow aforementioned delegates to be called in a resilient manner.  
@@ -1614,7 +1614,7 @@ For quick, one-off error handling without complex logic, a policy processor is o
 
 **Create a Resilience Strategy**
 - **Retry followed by a fallback** is common: retry a few times, then if still failing, fallback to safe defaults. You can do that via `PolicyCollection` or by wrapping one policy in another with `WrapPolicy` / `WrapUp`.
-- Another pattern is **sequential handling** with the `PolicyDelegateCollection`: if the first `PolicyDelegate` fails, move on to a next. A `RateLimitPolicy` rejection (`PolicyResultFailedReason.ExecutionDenied`) stops the chain instead: remaining policies are skipped.
+- Another pattern is **sequential handling** with the `PolicyDelegateCollection`: if the first `PolicyDelegate` fails, move on to a next. A gate rejection (`PolicyResultFailedReason.ExecutionDenied`) stops the chain instead: remaining policies are skipped. The rejection comes from a `RateLimitPolicy` with no permit or from a `CircuitBreakerPolicy` whose circuit is open (recorded as a `CircuitBreakerOpenException`, inspectable with `IsCircuitBreakerOpen()`).
 
 ### RetryPolicy
 

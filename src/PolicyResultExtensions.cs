@@ -113,6 +113,13 @@ namespace PoliNorError
 				.SetPolicyName(policyName);
 		}
 
+		internal static T WithCircuitBreakerRejectionAndPolicyNameFrom<T>(this T rejectedResult, CircuitBreakerResult entry, string policyName) where T : PolicyResult
+		{
+			return rejectedResult
+				.SetFailedWithError(new CircuitBreakerOpenException(entry.RetryAfter), PolicyResultFailedReason.ExecutionDenied)
+				.SetPolicyName(policyName);
+		}
+
 		internal async static Task<PolicyResult> HandleResultMisc(this PolicyResult policyRetryResult, IEnumerable<IHandlerRunner> handlerRunners, bool configureAwait, CancellationToken token)
 		{
 			var curRes = policyRetryResult;
