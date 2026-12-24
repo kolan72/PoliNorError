@@ -752,5 +752,62 @@ namespace PoliNorError.Tests
 			Assert.That(ran, Is.False);
 			Assert.That(result.IsCircuitBreakerOpen(), Is.True);
 		}
+
+		[Test]
+		public void Should_Record_Failure_When_ErrorFilterThrows_DuringEvaluation()
+		{
+			var breaker = FakeCircuitBreaker.Permitted();
+			var policy = new CircuitBreakerPolicy(breaker)
+				.IncludeError<InvalidOperationException>(_ => throw new InvalidOperationException("filter bug"));
+
+			var result = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(result.CatchBlockErrors.Any(ce => ce.ExceptionSource == CatchBlockExceptionSource.ErrorFilter), Is.True);
+			Assert.That(breaker.EnterCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.FailureCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Record_Neither_Outcome_When_TokenCanceledAfterPermittedEntry()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				var breaker = new FakeCircuitBreaker(_ => { cts.Cancel(); return CircuitBreakerResult.Permitted; });
+				var policy = new CircuitBreakerPolicy(breaker);
+
+				bool ran = false;
+				var result = policy.Handle(() => ran = true, cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.NoError, Is.True);
+				Assert.That(breaker.EnterCount, Is.EqualTo(1));
+				Assert.That(breaker.SuccessCount, Is.Zero);
+				Assert.That(breaker.FailureCount, Is.Zero);
+			}
+		}
+
+		[Test]
+		public async Task Should_Record_Neither_Outcome_Async_When_TokenCanceledAfterPermittedEntry()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				var breaker = new FakeCircuitBreaker(_ => { cts.Cancel(); return CircuitBreakerResult.Permitted; });
+				var policy = new CircuitBreakerPolicy(breaker);
+
+				bool ran = false;
+				var result = await policy.HandleAsync(_ => { ran = true; return Task.CompletedTask; }, token: cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.NoError, Is.True);
+				Assert.That(breaker.EnterCount, Is.EqualTo(1));
+				Assert.That(breaker.SuccessCount, Is.Zero);
+				Assert.That(breaker.FailureCount, Is.Zero);
+			}
+		}
 	}
 }

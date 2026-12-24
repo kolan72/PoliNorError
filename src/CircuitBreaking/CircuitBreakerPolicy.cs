@@ -36,10 +36,13 @@ namespace PoliNorError
 	/// </para>
 	/// <para>
 	/// Outcome recording: after a permitted execution completes, a successful result reports
-	/// <see cref="ICircuitBreaker.OnSuccess"/> and a failed result that is neither canceled nor rejected by
-	/// the configured error filter reports <see cref="ICircuitBreaker.OnFailure"/>; canceled and
-	/// filter-unsatisfied outcomes are not reported. Recording happens before registered result handlers run,
-	/// so handlers cannot influence the breaker state.
+	/// <see cref="ICircuitBreaker.OnSuccess"/>; a failed result that is neither canceled nor deliberately
+	/// excluded by the configured error filter reports <see cref="ICircuitBreaker.OnFailure"/> - this
+	/// includes the case where the filter predicate itself threw (such a result has
+	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> equal to <see langword="false"/>); canceled
+	/// outcomes - including canceled-early, where the delegate never ran - and outcomes excluded by the
+	/// error filter (genuine rejection) are not reported at all. Recording happens before registered
+	/// result handlers run, so handlers cannot influence the breaker state.
 	/// </para>
 	/// <para>
 	/// Composition: place the breaker as an <b>outer wrapper</b> of a retry policy
@@ -578,11 +581,17 @@ namespace PoliNorError
 
 		private void RecordOutcome(PolicyResult result)
 		{
+			// Canceled executions — including canceled-early (NoError && IsCanceled) — are never reported.
+			if (result.IsCanceled)
+			{
+				return;
+			}
+
 			if (result.NoError)
 			{
 				_circuitBreaker.OnSuccess();
 			}
-			else if (result.IsFailed && !result.IsCanceled && !result.ErrorFilterUnsatisfied)
+			else if (result.IsFailed && !result.ErrorFilterUnsatisfied)
 			{
 				_circuitBreaker.OnFailure();
 			}
