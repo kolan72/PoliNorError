@@ -251,7 +251,7 @@ Results of the inner collection are exposed on the outer result via
 
 ### vs. `PolicyDelegateCollection`
 
-Both compose policies and both walk them sequentially until success, cancellation, or an execution-denied result (`PolicyResultFailedReason.ExecutionDenied`), which stops the chain.
+Both compose policies and both walk them sequentially until success, cancellation, or an execution-denied result (`PolicyResultFailedReason.ExecutionDenied`), which stops the chain. Execution denial comes from a gate: a `RateLimitPolicy` with no permit, or a `CircuitBreakerPolicy` whose circuit is open (the rejection is recorded as a `CircuitBreakerOpenException` and is inspectable via `IsCircuitBreakerOpen()`).
 The difference is **what is bound when**.
 
 | | `PolicyCollection` | `PolicyDelegateCollection(<T>)` |
@@ -287,7 +287,7 @@ Rule of thumb:
 - **Same work, several resilience strategies** → `PolicyCollection`.
 - **Several different works, try until one succeeds** → `PolicyDelegateCollection`.
 - **Typed multi-step transformation with per-step policies** → `PipelineFuncBuilder`.
-- **Asynchronous typed multi-step transformation with per-step policies** → `AsyncPipelineFuncBuilder` (supports `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, and `RateLimitPolicy`).
+- **Asynchronous typed multi-step transformation with per-step policies** → `AsyncPipelineFuncBuilder` (supports `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, and `CircuitBreakerPolicy`).
 
 ## Subtle points
 
