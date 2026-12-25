@@ -319,6 +319,19 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_NotSet_ErrorFilterUnsatisfied_When_ErrorFilterThrows()
+		{
+			var processor = new DefaultFallbackProcessor().ExcludeError<InvalidOperationException>(_ => throw new InvalidOperationException("filter bug"));
+			void act() => throw new InvalidOperationException("Test");
+			var res = processor.Fallback(act, (_) => Expression.Empty());
+
+			Assert.That(res.IsFailed, Is.True);
+			Assert.That(res.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(res.Errors.Count(), Is.EqualTo(1));
+			Assert.That(res.CatchBlockErrors.Any(ce => ce.ExceptionSource == CatchBlockExceptionSource.ErrorFilter), Is.True);
+		}
+
+		[Test]
 		[TestCase("Test2", false, "Test")]
 		[TestCase("Test", true, "Test")]
 		public void Should_Generic_ExcludeError_Work(string paramName, bool errFilterUnsatisfied, string errorParamName)

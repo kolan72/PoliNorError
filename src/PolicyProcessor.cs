@@ -473,13 +473,16 @@ namespace PoliNorError
 					return ExceptionHandlingResult.Rethrow;
 				}
 
-				// Add the error to catch block errors if there was an error from the filter
 				if (filterError != null)
 				{
+					// The filter predicate itself threw: the exception was never classified.
 					pr.AddCatchBlockError(new CatchBlockException(filterError, originalEx, CatchBlockExceptionSource.ErrorFilter, true));
+					pr.SetFailedInner();
 				}
-
-				pr.SetFailedAndFilterUnsatisfied();
+				else
+				{
+					pr.SetFailedAndFilterUnsatisfied();
+				}
 				return ExceptionHandlingResult.Handled;
 			}
 		}

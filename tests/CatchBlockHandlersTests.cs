@@ -46,6 +46,7 @@ namespace PoliNorError.Tests
 			Assert.That(res.Errors.Count(), Is.EqualTo(1));
 			Assert.That(res.IsFailed, Is.EqualTo(true));
 			Assert.That(res.CatchBlockErrors.FirstOrDefault().IsCritical, Is.EqualTo(true));
+			Assert.That(res.ErrorFilterUnsatisfied, Is.False);
 		}
 
 		[Test]

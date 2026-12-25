@@ -113,6 +113,16 @@ namespace PoliNorError
 		/// <summary>
 		/// Indicates that error filter conditions have not been satisfied.
 		/// </summary>
+		/// <remarks>
+		/// Set to <see langword="true"/> only when the error filter predicate ran and rejected the exception.
+		/// It is <b>not</b> set when the predicate itself throws - in that case inspect
+		/// <see cref="CatchBlockErrors"/> for an entry whose
+		/// <see cref="CatchBlockException.ExceptionSource"/> is
+		/// <see cref="CatchBlockExceptionSource.ErrorFilter"/> (with <see cref="CatchBlockException.IsCritical"/>
+		/// equal to <see langword="true"/>).
+		/// Either way the result is <see cref="IsFailed"/> with
+		/// <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>.
+		/// </remarks>
 		public bool ErrorFilterUnsatisfied { get; internal set; }
 
 		/// <summary>
@@ -253,9 +263,14 @@ namespace PoliNorError
 		{
 			if (!(filterError is null))
 			{
+				// The filter predicate itself threw: the exception was never classified.
 				AddCatchBlockError(new CatchBlockException(filterError, ex, CatchBlockExceptionSource.ErrorFilter, true));
+				SetFailedInner();
 			}
-			SetFailedAndFilterUnsatisfied();
+			else
+			{
+				SetFailedAndFilterUnsatisfied();
+			}
 			AddError(ex);
 		}
 

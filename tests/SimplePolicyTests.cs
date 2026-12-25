@@ -706,6 +706,8 @@ namespace PoliNorError.Tests
 				var res = proc.Handle(ActionWithInner);
 				Assert.That(res.CatchBlockErrors.Count(), Is.EqualTo(1));
 				Assert.That(res.Errors.Count(), Is.EqualTo(1));
+				Assert.That(res.IsFailed, Is.True);
+				Assert.That(res.ErrorFilterUnsatisfied, Is.False);
 			}
 			else
 			{
@@ -726,6 +728,8 @@ namespace PoliNorError.Tests
 				var res = await proc.HandleAsync(AsyncFuncWithInner);
 				Assert.That(res.CatchBlockErrors.Count(), Is.EqualTo(1));
 				Assert.That(res.Errors.Count(), Is.EqualTo(1));
+				Assert.That(res.IsFailed, Is.True);
+				Assert.That(res.ErrorFilterUnsatisfied, Is.False);
 			}
 			else
 			{
@@ -746,6 +750,8 @@ namespace PoliNorError.Tests
 				var res = proc.Handle(FuncWithInner);
 				Assert.That(res.CatchBlockErrors.Count(), Is.EqualTo(1));
 				Assert.That(res.Errors.Count(), Is.EqualTo(1));
+				Assert.That(res.IsFailed, Is.True);
+				Assert.That(res.ErrorFilterUnsatisfied, Is.False);
 			}
 			else
 			{
@@ -766,6 +772,8 @@ namespace PoliNorError.Tests
 				var res = await proc.HandleAsync(AsyncFuncWithInnerT);
 				Assert.That(res.CatchBlockErrors.Count(), Is.EqualTo(1));
 				Assert.That(res.Errors.Count(), Is.EqualTo(1));
+				Assert.That(res.IsFailed, Is.True);
+				Assert.That(res.ErrorFilterUnsatisfied, Is.False);
 			}
 			else
 			{

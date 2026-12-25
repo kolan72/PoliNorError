@@ -527,6 +527,7 @@ namespace PoliNorError.Tests
 			Assert.That(policyResult.IsFailed, Is.True);
             Assert.That(policyResult.CriticalError, Is.Not.Null);
             Assert.That(policyResult.CatchBlockErrors.Count, Is.EqualTo(1));
+            Assert.That(policyResult.ErrorFilterUnsatisfied, Is.False);
         }
 
 #pragma warning disable S1172 // Unused method parameters should be removed

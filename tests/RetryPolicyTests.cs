@@ -484,6 +484,19 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_NotSet_ErrorFilterUnsatisfied_When_ErrorFilterThrows()
+		{
+			var retryPolTest = new RetryPolicy(1).ExcludeError<InvalidOperationException>(_ => throw new InvalidOperationException("filter bug"));
+			void act() => throw new InvalidOperationException("Test");
+			var res = retryPolTest.Handle(act);
+
+			Assert.That(res.IsFailed, Is.True);
+			Assert.That(res.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(res.Errors.Count(), Is.EqualTo(1));
+			Assert.That(res.CatchBlockErrors.Any(ce => ce.ExceptionSource == CatchBlockExceptionSource.ErrorFilter), Is.True);
+		}
+
+		[Test]
 		[TestCase(TestErrorSetMatch.NoMatch, true)]
 		[TestCase(TestErrorSetMatch.FirstParam, false)]
 		[TestCase(TestErrorSetMatch.SecondParam, false)]
