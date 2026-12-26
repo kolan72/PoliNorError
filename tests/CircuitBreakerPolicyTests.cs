@@ -566,6 +566,37 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public async Task Should_Pass_Param_To_TypedErrorProcessor_When_ParamHandleAsync_Throws()
+		{
+			bool invoked = false;
+			int? capturedParam = null;
+			var processors = new PipelineErrorProcessors<int>
+			{
+				(Exception _, ProcessingErrorInfo<int> pi) =>
+				{
+					invoked = true;
+					capturedParam = pi.Param;
+				}
+			};
+
+			var breaker = FakeCircuitBreaker.Permitted();
+			var policy = new CircuitBreakerPolicy(breaker);
+			foreach (var processor in processors)
+			{
+				policy.PolicyProcessor.WithErrorProcessor(processor);
+			}
+
+			var result = await policy.HandleAsync((Func<int, CancellationToken, Task<string>>)((i, _) => { throw new InvalidOperationException("boom"); }), 42, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.NoError, Is.False);
+			Assert.That(invoked, Is.True);
+			Assert.That(capturedParam, Is.EqualTo(42));
+			Assert.That(breaker.FailureCount, Is.EqualTo(1));
+		}
+
+		[Test]
 		public async Task Should_Execute_AsyncParamDelegate_And_Enter_Circuit_When_Permitted()
 		{
 			int entered = 0;

@@ -259,5 +259,66 @@ namespace PoliNorError.Tests
 			Assert.That(directResult.Result, Is.EqualTo("7"));
 			Assert.That(entered, Is.EqualTo(2));
 		}
+
+		[Test]
+		public async Task Should_Preserve_WrappedPolicyResults_When_AsyncParamHandlePermitted()
+		{
+			int entered = 0;
+			var breaker = PermittedBreaker(() => entered++);
+			var wrapped = new SimplePolicy().WrapWithCircuitBreaker(breaker);
+
+			var result = await wrapped.HandleAsync(async (i, _) =>
+			{
+				await Task.Yield();
+				return i.ToString();
+			}, 42, false, CancellationToken.None);
+
+			Assert.That(result.IsSuccess, Is.True);
+			Assert.That(result.Result, Is.EqualTo("42"));
+			Assert.That(result.WrappedPolicyResults, Is.Not.Null);
+			Assert.That(result.WrappedPolicyResults.Count(), Is.EqualTo(1));
+			Assert.That(entered, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public async Task Should_NotCreate_WrappedPolicyResults_When_AsyncParamHandleDenied()
+		{
+			var wrapped = new SimplePolicy().WrapWithCircuitBreaker(FakeCircuitBreaker.Denied(TimeSpan.FromSeconds(1)));
+			bool ran = false;
+
+			var result = await wrapped.HandleAsync(async (i, _) =>
+			{
+				await Task.Yield();
+				ran = true;
+				return i.ToString();
+			}, 42, false, CancellationToken.None);
+
+			Assert.That(ran, Is.False);
+			Assert.That(result.IsCircuitBreakerOpen(), Is.True);
+			Assert.That(result.WrappedPolicyResults, Is.Null);
+		}
+
+		[Test]
+		public async Task Should_NotCreate_WrappedPolicyResults_When_AsyncParamHandleTokenPreCanceled()
+		{
+			var wrapped = new SimplePolicy().WrapWithCircuitBreaker(PermittedBreaker());
+			using (var cts = new CancellationTokenSource())
+			{
+				cts.Cancel();
+				bool ran = false;
+
+				var result = await wrapped.HandleAsync(async (i, _) =>
+				{
+					await Task.Yield();
+					ran = true;
+					return i.ToString();
+				}, 42, false, cts.Token);
+
+				Assert.That(ran, Is.False);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.WrappedPolicyResults, Is.Null);
+			}
+		}
 	}
 }
