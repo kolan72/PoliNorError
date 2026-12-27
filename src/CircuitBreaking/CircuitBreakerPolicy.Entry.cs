@@ -85,7 +85,7 @@ namespace PoliNorError
 			}
 		}
 
-		private T ToOpenCircuitResult<T>(CircuitBreakerEntry entry, T emptyResult)
+		private T ToOpenCircuitResult<T>(in CircuitBreakerEntry entry, T emptyResult)
 			where T : PolicyResult
 		{
 			if (entry.IsCanceled)
@@ -112,6 +112,18 @@ namespace PoliNorError
 
 			throw new InvalidOperationException(
 				"A permitted entry does not produce a rejection result.");
+		}
+
+		private Task<PolicyResult<TResult>> HandleCircuitRejectionAsync<TResult>(
+			in CircuitBreakerEntry entry,
+			bool configureAwait,
+			CancellationToken token)
+		{
+			var rejection = ToOpenCircuitResult(
+				in entry,
+				PolicyResult<TResult>.InitByConfigureAwait(configureAwait));
+
+			return HandlePolicyResultAsync(rejection, configureAwait, token);
 		}
 	}
 }

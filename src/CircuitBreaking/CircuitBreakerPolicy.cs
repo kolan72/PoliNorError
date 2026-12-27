@@ -281,11 +281,7 @@ namespace PoliNorError
 
 			if (!entry.IsPermitted)
 			{
-				var rejection = ToOpenCircuitResult(
-					entry,
-					PolicyResult<T>.InitByConfigureAwait(configureAwait));
-
-				return await HandlePolicyResultAsync(rejection, configureAwait, token)
+				return await HandleCircuitRejectionAsync<T>(in entry, configureAwait, token)
 					.ConfigureAwait(configureAwait);
 			}
 
@@ -355,11 +351,7 @@ namespace PoliNorError
 			var entry = await TryEnterCircuitAsync(token, configureAwait).ConfigureAwait(configureAwait);
 			if (!entry.IsPermitted)
 			{
-				var rejection = ToOpenCircuitResult(
-					entry,
-					PolicyResult<T>.InitByConfigureAwait(configureAwait));
-
-				return await HandlePolicyResultAsync(rejection, configureAwait, token).ConfigureAwait(configureAwait);
+				return await HandleCircuitRejectionAsync<T>(in entry, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
 			var result = await processor.ExecuteAsync(func, param, configureAwait, token).ConfigureAwait(configureAwait);
