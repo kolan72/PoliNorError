@@ -21,21 +21,10 @@ namespace PoliNorError
 			RetryCount = IsLimited ? CorrectRetries(retryCount) : REAL_INFINITE_RETRY_COUNT;
 			StartTryCount = startTryCount;
 
-			_canRetryFunc = canRetryInner ?? (startTryCount == 0 ? CreateDefaultRetryFunc(RetryCount) : CreateDefaultRetryFunc(startTryCount, RetryCount));
+			_canRetryFunc = canRetryInner;
 		}
 
-		// Property to safely access the retry function, handling the default struct initialization case
-		private Func<int, bool> CanRetryFunc => _canRetryFunc ?? CreateDefaultRetryFunc(RetryCount > 0 ? RetryCount : DEFAULT_RETRY_COUNT);
-
-		private static Func<int, bool> CreateDefaultRetryFunc(int startTryCount, int retryCount)
-		{
-			return nr => (nr - startTryCount) < retryCount && nr < REAL_INFINITE_RETRY_COUNT;
-		}
-
-		private static Func<int, bool> CreateDefaultRetryFunc(int retryCount)
-		{
-			return nr => nr < retryCount;
-		}
+		private static int EffectiveRetryCount(int retryCount) => retryCount > 0 ? retryCount : DEFAULT_RETRY_COUNT;
 
 		/// <summary>
 		/// Creates a <see cref="RetryCountInfo"/> with a limited number of retries.
@@ -60,8 +49,13 @@ namespace PoliNorError
 
 		private static RetryCountInfo GetCountInfo(int realCount,  Action<RetryCountInfoOptions> action = null)
 		{
+			if (action == null)
+			{
+				return new RetryCountInfo(realCount);
+			}
+
 			var rco = new RetryCountInfoOptions();
-			action?.Invoke(rco);
+			action(rco);
 			return new RetryCountInfo(realCount, rco.CanRetryInner, rco.StartTryCount);
 		}
 
@@ -70,7 +64,20 @@ namespace PoliNorError
 		/// </summary>
 		/// <param name="numOfCurRetry">Number of retries</param>
 		/// <returns></returns>
-		public bool CanRetry(int numOfCurRetry) => CanRetryFunc(numOfCurRetry);
+		public bool CanRetry(int numOfCurRetry)
+		{
+			if (_canRetryFunc != null)
+			{
+				return _canRetryFunc(numOfCurRetry);
+			}
+
+			if (StartTryCount == 0)
+			{
+				return numOfCurRetry < EffectiveRetryCount(RetryCount);
+			}
+
+			return (numOfCurRetry - StartTryCount) < RetryCount && numOfCurRetry < REAL_INFINITE_RETRY_COUNT;
+		}
 
 		/// <summary>
 		/// Number of retries

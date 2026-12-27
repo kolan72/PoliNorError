@@ -49,10 +49,31 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Limited_3_HaveCorrectBoundaries_WhenNoOptions()
+		{
+			var limited = RetryCountInfo.Limited(3);
+
+			Assert.That(limited.CanRetry(2), Is.True);
+			Assert.That(limited.CanRetry(3), Is.False);
+		}
+
+		[Test]
+		public void Should_HaveStableCanRetryBehavior_ForDefaultStruct()
+		{
+			var retryInfo = default(RetryCountInfo);
+
+			Assert.That(retryInfo.CanRetry(0), Is.True);
+			Assert.That(retryInfo.CanRetry(1), Is.False);
+			Assert.That(retryInfo.CanRetry(0), Is.True);
+			Assert.That(retryInfo.CanRetry(1), Is.False);
+		}
+
+		[Test]
 		public void Should_WithNotZeroStartTryCount_Work()
 		{
 			var limited = RetryCountInfo.Limited(1, opt => opt.StartTryCount = int.MaxValue - 1);
 			ClassicAssert.IsTrue(limited.CanRetry(int.MaxValue-2));
+			ClassicAssert.IsFalse(limited.CanRetry(int.MaxValue - 1));
 		}
 
 		[Test]
