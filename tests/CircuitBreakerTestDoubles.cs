@@ -6,9 +6,10 @@ using System.Threading.Tasks;
 namespace PoliNorError.Tests
 {
 	/// <summary>
-	/// A configurable <see cref="ICircuitBreaker"/> test double that counts entries and recorded outcomes.
+	/// A configurable <see cref="ICircuitBreaker"/> test double that counts entries and recorded outcomes,
+	/// including abandonment reports for outcomes that carry no verdict.
 	/// </summary>
-	internal sealed class FakeCircuitBreaker : ICircuitBreaker
+	internal sealed class FakeCircuitBreaker : ICircuitBreaker, ICircuitBreakerAbandonment
 	{
 		private readonly Func<CancellationToken, CircuitBreakerResult> _tryEnter;
 		private readonly Func<CancellationToken, Task<CircuitBreakerResult>> _tryEnterAsync;
@@ -29,6 +30,7 @@ namespace PoliNorError.Tests
 		public int EnterCount { get; private set; }
 		public int SuccessCount { get; private set; }
 		public int FailureCount { get; private set; }
+		public int AbandonedCount { get; private set; }
 
 		public static FakeCircuitBreaker Permitted()
 			=> new FakeCircuitBreaker(() => CircuitBreakerResult.Permitted);
@@ -57,6 +59,8 @@ namespace PoliNorError.Tests
 		public void OnSuccess() => SuccessCount++;
 
 		public void OnFailure() => FailureCount++;
+
+		public void OnAbandoned() => AbandonedCount++;
 	}
 
 	/// <summary>

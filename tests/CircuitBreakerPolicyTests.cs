@@ -840,5 +840,123 @@ namespace PoliNorError.Tests
 				Assert.That(breaker.FailureCount, Is.Zero);
 			}
 		}
+
+		[Test]
+		public void Should_Report_Abandon_When_A_Permitted_Outcome_Has_No_Verdict()
+		{
+			var canceledBreaker = FakeCircuitBreaker.Permitted();
+			var canceledPolicy = new CircuitBreakerPolicy(canceledBreaker);
+			using (var cts = new CancellationTokenSource())
+			{
+				var canceledResult = canceledPolicy.Handle(() =>
+				{
+					cts.Cancel();
+					throw new OperationCanceledException(cts.Token);
+				}, cts.Token);
+				Assert.That(canceledResult.IsCanceled, Is.True);
+			}
+			Assert.That(canceledBreaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(canceledBreaker.SuccessCount, Is.Zero);
+			Assert.That(canceledBreaker.FailureCount, Is.Zero);
+
+			var filterBreaker = FakeCircuitBreaker.Permitted();
+			var filterPolicy = new CircuitBreakerPolicy(filterBreaker).ExcludeError<InvalidOperationException>();
+			var filterResult = filterPolicy.Handle(() => throw new InvalidOperationException("excluded"));
+			Assert.That(filterResult.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(filterBreaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(filterBreaker.SuccessCount, Is.Zero);
+			Assert.That(filterBreaker.FailureCount, Is.Zero);
+
+			var rethrowBreaker = FakeCircuitBreaker.Permitted();
+			var rethrowPolicy = new CircuitBreakerPolicy(rethrowBreaker, new BulkErrorProcessor(), rethrowIfErrorFilterUnsatisfied: true)
+				.ExcludeError<InvalidOperationException>();
+			Assert.Throws<InvalidOperationException>(() => rethrowPolicy.Handle(() => throw new InvalidOperationException("boom")));
+			Assert.That(rethrowBreaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(rethrowBreaker.SuccessCount, Is.Zero);
+			Assert.That(rethrowBreaker.FailureCount, Is.Zero);
+		}
+
+		[Test]
+		public void Should_Release_Trial_Slot_When_Trial_Cancels()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromSeconds(1), clock.Provider);
+			var policy = new CircuitBreakerPolicy(breaker);
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+
+			using (var cts = new CancellationTokenSource())
+			{
+				var result = policy.Handle(() =>
+				{
+					cts.Cancel();
+					cts.Token.ThrowIfCancellationRequested();
+				}, cts.Token);
+
+				Assert.That(result.IsCanceled, Is.True);
+			}
+
+			// The canceled trial carried no verdict: the slot is released for an immediate re-trial.
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Release_Trial_Slot_When_Trial_Failure_Is_Excluded_By_ErrorFilter()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromSeconds(1), clock.Provider);
+			var policy = new CircuitBreakerPolicy(breaker).ExcludeError<InvalidOperationException>();
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+
+			var result = policy.Handle(() => throw new InvalidOperationException("excluded"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Release_Trial_Slot_When_Processor_Rethrows_During_Trial()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromSeconds(1), clock.Provider);
+			var policy = new CircuitBreakerPolicy(breaker, new BulkErrorProcessor(), rethrowIfErrorFilterUnsatisfied: true)
+				.ExcludeError<InvalidOperationException>();
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+
+			Assert.Throws<InvalidOperationException>(
+				() => policy.Handle(() => throw new InvalidOperationException("boom")));
+
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Leave_Circuit_Closed_When_Canceled_Outcome_Abandons_While_Closed()
+		{
+			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromMinutes(1));
+			var policy = new CircuitBreakerPolicy(breaker);
+
+			using (var cts = new CancellationTokenSource())
+			{
+				var result = policy.Handle(() =>
+				{
+					cts.Cancel();
+					throw new OperationCanceledException(cts.Token);
+				}, cts.Token);
+
+				Assert.That(result.IsCanceled, Is.True);
+			}
+
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
 	}
 }

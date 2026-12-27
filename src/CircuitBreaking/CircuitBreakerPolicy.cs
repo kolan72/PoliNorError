@@ -39,10 +39,14 @@ namespace PoliNorError
 	/// <see cref="ICircuitBreaker.OnSuccess"/>; a failed result that is neither canceled nor deliberately
 	/// excluded by the configured error filter reports <see cref="ICircuitBreaker.OnFailure"/> - this
 	/// includes the case where the filter predicate itself threw (such a result has
-	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> equal to <see langword="false"/>); canceled
+	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> equal to <see langword="false"/>). Canceled
 	/// outcomes - including canceled-early, where the delegate never ran - and outcomes excluded by the
-	/// error filter (genuine rejection) are not reported at all. Recording happens before registered
-	/// result handlers run, so handlers cannot influence the breaker state.
+	/// error filter (genuine rejection) report no verdict; when the breaker implements
+	/// <see cref="ICircuitBreakerAbandonment"/>, they report
+	/// <see cref="ICircuitBreakerAbandonment.OnAbandoned"/> instead, which releases a half-open trial slot.
+	/// The same abandonment is reported when an exception escapes this policy's processor (for example when
+	/// <c>rethrowIfErrorFilterUnsatisfied</c> is enabled) - the exception is rethrown after the report.
+	/// Recording happens before registered result handlers run, so handlers cannot influence the breaker state.
 	/// </para>
 	/// <para>
 	/// Cancellation: a pre-canceled token returns a canceled-early result without consulting the breaker — the
@@ -124,10 +128,14 @@ namespace PoliNorError
 					token);
 			}
 
-			var (Act, Wrapper) = WrapDelegateIfNeed(action, token);
-			var result = _simpleProcessor.Execute(Act, token);
-			RecordOutcome(result);
-			result.SetWrappedPolicyResults(Wrapper, PolicyName);
+			PolicyWrapper wrapper = null;
+			var result = ExecutePermitted(() =>
+			{
+				var wrapped = WrapDelegateIfNeed(action, token);
+				wrapper = wrapped.Wrapper;
+				return _simpleProcessor.Execute(wrapped.Act, token);
+			});
+			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return HandlePolicyResult(result, token);
 		}
@@ -161,10 +169,14 @@ namespace PoliNorError
 					token);
 			}
 
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token);
-			var result = _simpleProcessor.Execute(Fn, token);
-			RecordOutcome(result);
-			result.SetWrappedPolicyResults(Wrapper, PolicyName);
+			PolicyWrapper<T> wrapper = null;
+			var result = ExecutePermitted(() =>
+			{
+				var wrapped = WrapDelegateIfNeed(func, token);
+				wrapper = wrapped.Wrapper;
+				return _simpleProcessor.Execute(wrapped.Fn, token);
+			});
+			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return HandlePolicyResult(result, token);
 		}
@@ -213,8 +225,7 @@ namespace PoliNorError
 					token);
 			}
 
-			var result = processor.Execute(func, param, token);
-			RecordOutcome(result);
+			var result = ExecutePermitted(() => processor.Execute(func, param, token));
 			result.SetPolicyName(PolicyName);
 
 			return HandlePolicyResult(result, token);
@@ -254,10 +265,14 @@ namespace PoliNorError
 					.ConfigureAwait(configureAwait);
 			}
 
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token, configureAwait);
-			var result = await _simpleProcessor.ExecuteAsync(Fn, configureAwait, token).ConfigureAwait(configureAwait);
-			RecordOutcome(result);
-			result.SetWrappedPolicyResults(Wrapper, PolicyName);
+			PolicyWrapper wrapper = null;
+			var result = await ExecutePermittedAsync(() =>
+			{
+				var wrapped = WrapDelegateIfNeed(func, token, configureAwait);
+				wrapper = wrapped.Wrapper;
+				return _simpleProcessor.ExecuteAsync(wrapped.Fn, configureAwait, token);
+			}, configureAwait).ConfigureAwait(configureAwait);
+			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
@@ -293,10 +308,14 @@ namespace PoliNorError
 					.ConfigureAwait(configureAwait);
 			}
 
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, token, configureAwait);
-			var result = await _simpleProcessor.ExecuteAsync(Fn, configureAwait, token).ConfigureAwait(configureAwait);
-			RecordOutcome(result);
-			result.SetWrappedPolicyResults(Wrapper, PolicyName);
+			PolicyWrapper<T> wrapper = null;
+			var result = await ExecutePermittedAsync(() =>
+			{
+				var wrapped = WrapDelegateIfNeed(func, token, configureAwait);
+				wrapper = wrapped.Wrapper;
+				return _simpleProcessor.ExecuteAsync(wrapped.Fn, configureAwait, token);
+			}, configureAwait).ConfigureAwait(configureAwait);
+			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
@@ -363,8 +382,9 @@ namespace PoliNorError
 				return await HandleCircuitRejectionAsync<T>(in entry, configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
-			var result = await processor.ExecuteAsync(func, param, configureAwait, token).ConfigureAwait(configureAwait);
-			RecordOutcome(result);
+			var result = await ExecutePermittedAsync(
+				() => processor.ExecuteAsync(func, param, configureAwait, token),
+				configureAwait).ConfigureAwait(configureAwait);
 			result.SetPolicyName(PolicyName);
 
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
@@ -582,19 +602,30 @@ namespace PoliNorError
 
 		private void RecordOutcome(PolicyResult result)
 		{
-			// Canceled executions — including canceled-early (NoError && IsCanceled) — are never reported.
+			// Canceled executions — including canceled-early (NoError && IsCanceled) — get no verdict,
+			// but a half-open trial slot must still be released.
 			if (result.IsCanceled)
 			{
+				AbandonOutcome();
 				return;
 			}
 
 			if (result.NoError)
 			{
 				_circuitBreaker.OnSuccess();
+				return;
 			}
-			else if (result.IsFailed && !result.ErrorFilterUnsatisfied)
+
+			if (result.IsFailed && !result.ErrorFilterUnsatisfied)
 			{
 				_circuitBreaker.OnFailure();
+				return;
+			}
+
+			if (result.IsFailed)
+			{
+				// Filter-excluded failure: no verdict, but release the trial slot.
+				AbandonOutcome();
 			}
 		}
 

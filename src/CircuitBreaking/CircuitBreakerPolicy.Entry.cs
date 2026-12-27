@@ -125,5 +125,39 @@ namespace PoliNorError
 
 			return HandlePolicyResultAsync(rejection, configureAwait, token);
 		}
+
+		private T ExecutePermitted<T>(Func<T> execute) where T : PolicyResult
+		{
+			try
+			{
+				var result = execute();
+				RecordOutcome(result);
+				return result;
+			}
+			catch
+			{
+				// The processor threw (e.g. rethrowIfErrorFilterUnsatisfied): release the trial slot.
+				AbandonOutcome();
+				throw;
+			}
+		}
+
+		private async Task<T> ExecutePermittedAsync<T>(Func<Task<T>> execute, bool configureAwait) where T : PolicyResult
+		{
+			try
+			{
+				var result = await execute().ConfigureAwait(configureAwait);
+				RecordOutcome(result);
+				return result;
+			}
+			catch
+			{
+				AbandonOutcome();
+				throw;
+			}
+		}
+
+		private void AbandonOutcome() =>
+			(_circuitBreaker as ICircuitBreakerAbandonment)?.OnAbandoned();
 	}
 }

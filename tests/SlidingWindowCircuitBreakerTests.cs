@@ -1,5 +1,6 @@
 using NUnit.Framework;
 using System;
+using System.Diagnostics;
 using System.Threading;
 
 namespace PoliNorError.Tests
@@ -12,8 +13,9 @@ namespace PoliNorError.Tests
 			double failureRatio,
 			int minimumThroughput,
 			TimeSpan breakDuration,
-			FakeStopwatchClock clock)
-			=> new SlidingWindowCircuitBreaker(windowDuration, failureRatio, minimumThroughput, breakDuration, clock.Provider);
+			FakeStopwatchClock clock,
+			TimeSpan trialTimeout = default)
+			=> new SlidingWindowCircuitBreaker(windowDuration, failureRatio, minimumThroughput, breakDuration, clock.Provider, trialTimeout);
 
 		[Test]
 		public void Should_BeClosed_And_Permitted_Initially()
@@ -269,6 +271,215 @@ namespace PoliNorError.Tests
 			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed)
 				.Or.EqualTo(CircuitBreakerState.Open)
 				.Or.EqualTo(CircuitBreakerState.HalfOpen));
+		}
+
+		[Test]
+		public void Should_Release_Trial_And_Permitt_Fresh_Trial_When_OnAbandoned_Is_Reported()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.HalfOpen));
+
+			breaker.OnAbandoned();
+
+			// No verdict was reached and the break duration already elapsed: re-trial immediately.
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.HalfOpen));
+		}
+
+		[Test]
+		public void Should_Leave_State_Unchanged_When_OnAbandoned_Is_Reported_Outside_HalfOpen()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnAbandoned();
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed));
+
+			breaker.OnFailure();
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+
+			breaker.OnAbandoned();
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.False);
+		}
+
+		[Test]
+		public void Should_Reap_Trial_After_TrialTimeout_Elapses()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock, TimeSpan.FromMilliseconds(500));
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.HalfOpen));
+
+			// No outcome was reported before the trial timeout: the next entry reaps the trial.
+			clock.Advance(TimeSpan.FromMilliseconds(500));
+			var denied = breaker.TryEnter();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(1)));
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Report_Remaining_TrialTime_As_RetryAfter_While_TrialIsInProgress()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock, TimeSpan.FromMilliseconds(500));
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+
+			clock.Advance(TimeSpan.FromMilliseconds(200));
+			var denied = breaker.TryEnter();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.EqualTo(TimeSpan.FromMilliseconds(300)));
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.HalfOpen));
+		}
+
+		[Test]
+		public void Should_Ignore_Late_Success_After_TrialWasReaped()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock, TimeSpan.FromMilliseconds(500));
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+
+			clock.Advance(TimeSpan.FromMilliseconds(500));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.False);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+
+			breaker.OnSuccess();
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+		}
+
+		[Test]
+		public void Should_Keep_Denying_Trial_Entry_When_TrialTimeout_Is_Disabled()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnFailure();
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+
+			clock.Advance(TimeSpan.FromHours(1));
+			var denied = breaker.TryEnter();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.Null);
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.HalfOpen));
+		}
+
+		[Test]
+		public void Should_ThrowArgumentOutOfRange_When_TrialTimeoutIsNegative()
+		{
+			Assert.Throws<ArgumentOutOfRangeException>(
+				() => new SlidingWindowCircuitBreaker(TimeSpan.FromSeconds(10), 0.5, 4, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(-1)));
+		}
+
+		[Test]
+		[NonParallelizable] // lock-contention test: coordinates two threads on the breaker's internal lock
+		public void Should_Surface_CanceledEntry_Without_Claiming_Trial_When_TokenCanceled_While_Waiting_For_Lock()
+		{
+			// Thread A holds the breaker's lock inside TryEnter (blocked in the timestamp provider) while
+			// thread B waits on the same lock with a token that is canceled before A releases it.
+			// A's provider snapshot predates the break-duration deadline, so A is denied and claims nothing;
+			// B must surface the cancellation instead of claiming the trial slot.
+			var earlyTicks = 0L;
+			var lateTicks = TimeSpan.FromSeconds(2).Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
+			var calls = 0;
+
+			using (var aInsideProvider = new ManualResetEventSlim(false))
+			using (var releaseA = new ManualResetEventSlim(false))
+			{
+				Func<long> provider = () =>
+				{
+					var call = Interlocked.Increment(ref calls);
+					if (call == 2)
+					{
+						// Thread A: hold the lock until released, then report a pre-deadline timestamp.
+						aInsideProvider.Set();
+						releaseA.Wait();
+						return earlyTicks;
+					}
+					return call == 1 ? earlyTicks : lateTicks;
+				};
+
+				var breaker = new SlidingWindowCircuitBreaker(TimeSpan.FromSeconds(10), 1.0, 1, TimeSpan.FromSeconds(1), provider);
+				breaker.OnFailure();
+				Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+
+				Exception threadAFailure = null;
+				Exception threadBFailure = null;
+
+				using (var cts = new CancellationTokenSource())
+				{
+					var threadA = new Thread(() =>
+					{
+						try
+						{
+							breaker.TryEnter();
+						}
+						catch (Exception ex)
+						{
+							threadAFailure = ex;
+						}
+					});
+					threadA.Start();
+
+					Thread threadB = null;
+					try
+					{
+						Assert.That(aInsideProvider.Wait(TimeSpan.FromSeconds(10)), Is.True,
+							"thread A never reached the timestamp provider");
+
+						threadB = new Thread(() =>
+						{
+							try
+							{
+								breaker.TryEnter(cts.Token);
+							}
+							catch (Exception ex)
+							{
+								threadBFailure = ex;
+							}
+						});
+						threadB.Start();
+
+						// Generous wait so thread B reaches the lock before the token is canceled.
+						Thread.Sleep(TimeSpan.FromSeconds(1));
+						cts.Cancel();
+					}
+					finally
+					{
+						releaseA.Set();
+					}
+
+					Assert.That(threadA.Join(TimeSpan.FromSeconds(10)), Is.True, "thread A did not finish");
+					Assert.That(threadB.Join(TimeSpan.FromSeconds(10)), Is.True, "thread B did not finish");
+				}
+
+				Assert.That(threadAFailure, Is.Null);
+				Assert.That(threadBFailure, Is.InstanceOf<OperationCanceledException>());
+				Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open),
+					"the canceled entry must not claim the trial slot");
+
+				// The break duration already elapsed, so a fresh entry starts the trial.
+				Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+			}
 		}
 	}
 }
