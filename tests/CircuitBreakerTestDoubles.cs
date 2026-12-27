@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,17 +14,35 @@ namespace PoliNorError.Tests
 	{
 		private readonly Func<CancellationToken, CircuitBreakerResult> _tryEnter;
 		private readonly Func<CancellationToken, Task<CircuitBreakerResult>> _tryEnterAsync;
+		private readonly Action _onSuccess;
+		private readonly Action _onFailure;
+		private readonly Action _onAbandoned;
 
 		public FakeCircuitBreaker(
 			Func<CancellationToken, CircuitBreakerResult> tryEnter = null,
-			Func<CancellationToken, Task<CircuitBreakerResult>> tryEnterAsync = null)
+			Func<CancellationToken, Task<CircuitBreakerResult>> tryEnterAsync = null,
+			Action onSuccess = null,
+			Action onFailure = null,
+			Action onAbandoned = null)
 		{
 			_tryEnter = tryEnter;
 			_tryEnterAsync = tryEnterAsync;
+			_onSuccess = onSuccess;
+			_onFailure = onFailure;
+			_onAbandoned = onAbandoned;
 		}
 
-		public FakeCircuitBreaker(Func<CircuitBreakerResult> tryEnter)
-			: this(tryEnter != null ? (Func<CancellationToken, CircuitBreakerResult>)(_ => tryEnter()) : null)
+		public FakeCircuitBreaker(
+			Func<CircuitBreakerResult> tryEnter,
+			Action onSuccess = null,
+			Action onFailure = null,
+			Action onAbandoned = null)
+			: this(
+				tryEnter != null ? (Func<CancellationToken, CircuitBreakerResult>)(_ => tryEnter()) : null,
+				null,
+				onSuccess,
+				onFailure,
+				onAbandoned)
 		{
 		}
 
@@ -56,11 +75,52 @@ namespace PoliNorError.Tests
 			return Task.FromResult(_tryEnter != null ? _tryEnter(token) : CircuitBreakerResult.Permitted);
 		}
 
-		public void OnSuccess() => SuccessCount++;
+		public void OnSuccess()
+		{
+			SuccessCount++;
+			_onSuccess?.Invoke();
+		}
 
-		public void OnFailure() => FailureCount++;
+		public void OnFailure()
+		{
+			FailureCount++;
+			_onFailure?.Invoke();
+		}
 
-		public void OnAbandoned() => AbandonedCount++;
+		public void OnAbandoned()
+		{
+			AbandonedCount++;
+			_onAbandoned?.Invoke();
+		}
+	}
+
+	/// <summary>
+	/// An <see cref="IBulkErrorProcessor"/> whose processing method always throws, used to simulate a processor fault.
+	/// </summary>
+	internal sealed class ThrowingBulkErrorProcessor : IBulkErrorProcessor
+	{
+		private readonly Exception _exception;
+
+		public ThrowingBulkErrorProcessor(Exception exception)
+		{
+			_exception = exception;
+		}
+
+		public void AddProcessor(IErrorProcessor errorProcessor)
+		{
+		}
+
+		public BulkErrorProcessor.BulkProcessResult Process(Exception handlingError, ProcessingErrorContext errorContext = null, CancellationToken token = default)
+			=> throw _exception;
+
+		public Task<BulkErrorProcessor.BulkProcessResult> ProcessAsync(Exception handlingError, ProcessingErrorContext errorContext = null, bool configAwait = false, CancellationToken token = default)
+			=> throw _exception;
+
+		public IEnumerator<IErrorProcessor> GetEnumerator()
+			=> new List<IErrorProcessor>().GetEnumerator();
+
+		System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()
+			=> GetEnumerator();
 	}
 
 	/// <summary>

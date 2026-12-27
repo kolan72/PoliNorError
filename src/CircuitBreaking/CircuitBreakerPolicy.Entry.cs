@@ -126,38 +126,79 @@ namespace PoliNorError
 			return HandlePolicyResultAsync(rejection, configureAwait, token);
 		}
 
-		private T ExecutePermitted<T>(Func<T> execute) where T : PolicyResult
+		private T ExecutePermitted<T>(Func<T> execute, Func<T> emptyResultFactory)
+			where T : PolicyResult
+		{
+			T result;
+			try
+			{
+				result = execute();
+			}
+			catch (Exception ex)
+			{
+				AbandonOutcomeSafely();
+				return CreateFailedResult(emptyResultFactory(), ex);
+			}
+
+			return RecordOutcomeSafely(result);
+		}
+
+		private async Task<T> ExecutePermittedAsync<T>(
+			Func<Task<T>> execute,
+			Func<T> emptyResultFactory,
+			bool configureAwait)
+			where T : PolicyResult
+		{
+			T result;
+			try
+			{
+				result = await execute().ConfigureAwait(configureAwait);
+			}
+			catch (Exception ex)
+			{
+				AbandonOutcomeSafely();
+				return CreateFailedResult(emptyResultFactory(), ex);
+			}
+
+			return RecordOutcomeSafely(result);
+		}
+
+		private static T CreateFailedResult<T>(T result, Exception ex)
+			where T : PolicyResult
+		{
+			result.SetFailedWithError(ex, PolicyResultFailedReason.PolicyProcessorFailed);
+			result.ChangeByErrorData(ex);
+			return result;
+		}
+
+		private T RecordOutcomeSafely<T>(T result) where T : PolicyResult
 		{
 			try
 			{
-				var result = execute();
 				RecordOutcome(result);
-				return result;
 			}
-			catch
+			catch (Exception ex)
 			{
-				// The processor threw (e.g. rethrowIfErrorFilterUnsatisfied): release the trial slot.
-				AbandonOutcome();
-				throw;
+				AbandonOutcomeSafely();
+				result.AddError(ex);
+				if (!result.IsFailed)
+				{
+					result.SetFailedInner(PolicyResultFailedReason.PolicyProcessorFailed);
+				}
 			}
+			return result;
 		}
 
-		private async Task<T> ExecutePermittedAsync<T>(Func<Task<T>> execute, bool configureAwait) where T : PolicyResult
+		private void AbandonOutcomeSafely()
 		{
 			try
 			{
-				var result = await execute().ConfigureAwait(configureAwait);
-				RecordOutcome(result);
-				return result;
+				(_circuitBreaker as ICircuitBreakerAbandonment)?.OnAbandoned();
 			}
 			catch
 			{
-				AbandonOutcome();
-				throw;
+				// Best-effort cleanup; must not replace the failure being reported.
 			}
 		}
-
-		private void AbandonOutcome() =>
-			(_circuitBreaker as ICircuitBreakerAbandonment)?.OnAbandoned();
 	}
 }

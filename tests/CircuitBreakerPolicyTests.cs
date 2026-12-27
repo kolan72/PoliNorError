@@ -445,17 +445,26 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
-		public void Should_Rethrow_UnsatisfiedFilter_Exception_Without_Recording_When_RethrowIsEnabled()
+		public void Should_Return_FailedFilterUnsatisfied_Result_Without_Recording_When_ExceptionExcluded()
 		{
 			var breaker = FakeCircuitBreaker.Permitted();
-			var policy = new CircuitBreakerPolicy(breaker, new BulkErrorProcessor(), rethrowIfErrorFilterUnsatisfied: true)
+			bool handlerRan = false;
+			var policy = new CircuitBreakerPolicy(breaker, new BulkErrorProcessor())
 				.ExcludeError<InvalidOperationException>();
+			policy.AddPolicyResultHandler(_ => handlerRan = true);
 
-			Assert.Throws<InvalidOperationException>(() => policy.Handle(() => throw new InvalidOperationException("boom")));
+			var exception = new InvalidOperationException("boom");
+			var result = policy.Handle(() => throw exception);
 
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(result.LastError, Is.SameAs(exception));
+			Assert.That(handlerRan, Is.True);
 			Assert.That(breaker.EnterCount, Is.EqualTo(1));
 			Assert.That(breaker.SuccessCount, Is.Zero);
 			Assert.That(breaker.FailureCount, Is.Zero);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
 		}
 
 		[Test]
@@ -867,13 +876,17 @@ namespace PoliNorError.Tests
 			Assert.That(filterBreaker.SuccessCount, Is.Zero);
 			Assert.That(filterBreaker.FailureCount, Is.Zero);
 
-			var rethrowBreaker = FakeCircuitBreaker.Permitted();
-			var rethrowPolicy = new CircuitBreakerPolicy(rethrowBreaker, new BulkErrorProcessor(), rethrowIfErrorFilterUnsatisfied: true)
-				.ExcludeError<InvalidOperationException>();
-			Assert.Throws<InvalidOperationException>(() => rethrowPolicy.Handle(() => throw new InvalidOperationException("boom")));
-			Assert.That(rethrowBreaker.AbandonedCount, Is.EqualTo(1));
-			Assert.That(rethrowBreaker.SuccessCount, Is.Zero);
-			Assert.That(rethrowBreaker.FailureCount, Is.Zero);
+			var escapeBreaker = FakeCircuitBreaker.Permitted();
+			var escapePolicy = new CircuitBreakerPolicy(
+				escapeBreaker,
+				new ThrowingBulkErrorProcessor(new InvalidOperationException("processor failure")));
+			var escapeResult = escapePolicy.Handle(() => throw new InvalidOperationException("boom"));
+			Assert.That(escapeResult.IsFailed, Is.True);
+			Assert.That(escapeResult.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(escapeResult.LastError.Message, Is.EqualTo("processor failure"));
+			Assert.That(escapeBreaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(escapeBreaker.SuccessCount, Is.Zero);
+			Assert.That(escapeBreaker.FailureCount, Is.Zero);
 		}
 
 		[Test]
@@ -925,15 +938,18 @@ namespace PoliNorError.Tests
 		{
 			var clock = new FakeStopwatchClock();
 			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromSeconds(1), clock.Provider);
-			var policy = new CircuitBreakerPolicy(breaker, new BulkErrorProcessor(), rethrowIfErrorFilterUnsatisfied: true)
-				.ExcludeError<InvalidOperationException>();
+			var policy = new CircuitBreakerPolicy(
+				breaker,
+				new ThrowingBulkErrorProcessor(new InvalidOperationException("processor failure")));
 
 			breaker.OnFailure();
 			clock.Advance(TimeSpan.FromSeconds(1));
 
-			Assert.Throws<InvalidOperationException>(
-				() => policy.Handle(() => throw new InvalidOperationException("boom")));
+			var result = policy.Handle(() => throw new InvalidOperationException("boom"));
 
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError.Message, Is.EqualTo("processor failure"));
 			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
 			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
 		}
@@ -957,6 +973,181 @@ namespace PoliNorError.Tests
 
 			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed));
 			Assert.That(breaker.TryEnter().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Contain_OnSuccess_Exception_And_Return_Failed_Result()
+		{
+			var callbackException = new InvalidOperationException("success callback failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onSuccess: () => throw callbackException);
+			bool handlerRan = false;
+			var policy = new CircuitBreakerPolicy(breaker);
+			policy.AddPolicyResultHandler(_ => handlerRan = true);
+
+			var result = policy.Handle(() => { });
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(callbackException));
+			Assert.That(result.Errors.Contains(callbackException), Is.True);
+			Assert.That(handlerRan, Is.True);
+			Assert.That(breaker.SuccessCount, Is.EqualTo(1));
+			Assert.That(breaker.FailureCount, Is.Zero);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public async Task Should_Contain_OnSuccess_Exception_Async_And_Return_Failed_Result()
+		{
+			var callbackException = new InvalidOperationException("success callback failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onSuccess: () => throw callbackException);
+			bool handlerRan = false;
+			var policy = new CircuitBreakerPolicy(breaker);
+			policy.AddPolicyResultHandler(_ => handlerRan = true);
+
+			var result = await policy.HandleAsync(_ => Task.CompletedTask);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(callbackException));
+			Assert.That(result.Errors.Contains(callbackException), Is.True);
+			Assert.That(handlerRan, Is.True);
+			Assert.That(breaker.SuccessCount, Is.EqualTo(1));
+			Assert.That(breaker.FailureCount, Is.Zero);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Contain_OnFailure_Exception_After_Delegate_Failure()
+		{
+			var delegateException = new InvalidOperationException("delegate failure");
+			var callbackException = new InvalidOperationException("failure callback failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onFailure: () => throw callbackException);
+			var policy = new CircuitBreakerPolicy(breaker);
+
+			var result = policy.Handle(() => throw delegateException);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(callbackException));
+			Assert.That(result.Errors.Contains(delegateException), Is.True);
+			Assert.That(result.Errors.Contains(callbackException), Is.True);
+			Assert.That(breaker.FailureCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public async Task Should_Contain_OnFailure_Exception_After_Delegate_Failure_Async()
+		{
+			var delegateException = new InvalidOperationException("delegate failure");
+			var callbackException = new InvalidOperationException("failure callback failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onFailure: () => throw callbackException);
+			var policy = new CircuitBreakerPolicy(breaker);
+
+			var result = await policy.HandleAsync((Func<CancellationToken, Task>)(_ => throw delegateException));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(callbackException));
+			Assert.That(result.Errors.Contains(delegateException), Is.True);
+			Assert.That(result.Errors.Contains(callbackException), Is.True);
+			Assert.That(breaker.FailureCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Contain_OnAbandoned_Exception_On_Canceled_Path()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				var breaker = new FakeCircuitBreaker(
+					_ => { cts.Cancel(); return CircuitBreakerResult.Permitted; },
+					onAbandoned: () => throw new InvalidOperationException("abandon callback failure"));
+				var policy = new CircuitBreakerPolicy(breaker);
+
+				var result = policy.Handle(() => { }, cts.Token);
+
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+			}
+		}
+
+		[Test]
+		public async Task Should_Contain_OnAbandoned_Exception_On_Canceled_Path_Async()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				var breaker = new FakeCircuitBreaker(
+					_ => { cts.Cancel(); return CircuitBreakerResult.Permitted; },
+					onAbandoned: () => throw new InvalidOperationException("abandon callback failure"));
+				var policy = new CircuitBreakerPolicy(breaker);
+
+				var result = await policy.HandleAsync(_ => Task.CompletedTask, token: cts.Token);
+
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+			}
+		}
+
+		[Test]
+		public void Should_Contain_OnAbandoned_Exception_On_FilterUnsatisfied_Path()
+		{
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onAbandoned: () => throw new InvalidOperationException("abandon callback failure"));
+			var policy = new CircuitBreakerPolicy(breaker).ExcludeError<InvalidOperationException>();
+
+			var result = policy.Handle(() => throw new InvalidOperationException("excluded"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.FailureCount, Is.Zero);
+		}
+
+		[Test]
+		public void Should_Contain_OnAbandoned_Exception_On_ProcessorEscape_Path()
+		{
+			var processorException = new InvalidOperationException("processor failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onAbandoned: () => throw new InvalidOperationException("abandon callback failure"));
+			var policy = new CircuitBreakerPolicy(breaker, new ThrowingBulkErrorProcessor(processorException));
+
+			var result = policy.Handle(() => throw new InvalidOperationException("delegate failure"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(processorException));
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+		}
+
+		[Test]
+		public async Task Should_Contain_OnAbandoned_Exception_On_ProcessorEscape_Path_Async()
+		{
+			var processorException = new InvalidOperationException("processor failure");
+			var breaker = new FakeCircuitBreaker(
+				() => CircuitBreakerResult.Permitted,
+				onAbandoned: () => throw new InvalidOperationException("abandon callback failure"));
+			var policy = new CircuitBreakerPolicy(breaker, new ThrowingBulkErrorProcessor(processorException));
+
+			var result = await policy.HandleAsync((Func<CancellationToken, Task>)(_ => throw new InvalidOperationException("delegate failure")));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(processorException));
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
 		}
 	}
 }

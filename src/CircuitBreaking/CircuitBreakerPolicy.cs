@@ -44,9 +44,15 @@ namespace PoliNorError
 	/// error filter (genuine rejection) report no verdict; when the breaker implements
 	/// <see cref="ICircuitBreakerAbandonment"/>, they report
 	/// <see cref="ICircuitBreakerAbandonment.OnAbandoned"/> instead, which releases a half-open trial slot.
-	/// The same abandonment is reported when an exception escapes this policy's processor (for example when
-	/// <c>rethrowIfErrorFilterUnsatisfied</c> is enabled) - the exception is rethrown after the report.
-	/// Recording happens before registered result handlers run, so handlers cannot influence the breaker state.
+	/// The same abandonment is reported when an exception escapes this policy's processor (for example a
+	/// processor fault) - the exception is converted into a failed <see cref="PolicyResult"/> with
+	/// <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>, the original exception is recorded in
+	/// <see cref="PolicyResult.Errors"/> and <see cref="PolicyResult.LastError"/>, and
+	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> is preserved when applicable. Faults thrown by
+	/// breaker outcome callbacks (<see cref="ICircuitBreaker.OnSuccess"/>,
+	/// <see cref="ICircuitBreaker.OnFailure"/>, <see cref="ICircuitBreakerAbandonment.OnAbandoned"/>) are
+	/// likewise contained in the returned result instead of escaping. Recording happens before registered
+	/// result handlers run, so handlers cannot influence the breaker state.
 	/// </para>
 	/// <para>
 	/// Cancellation: a pre-canceled token returns a canceled-early result without consulting the breaker — the
@@ -87,10 +93,9 @@ namespace PoliNorError
 		/// </summary>
 		/// <param name="circuitBreaker">The breaker that gates delegate execution.</param>
 		/// <param name="processor"><see cref="IBulkErrorProcessor"/> applied to exceptions thrown by the delegate.</param>
-		/// <param name="rethrowIfErrorFilterUnsatisfied">Specifies whether an exception is rethrown if the error filter is unsatisfied.</param>
 		/// <exception cref="ArgumentNullException"><paramref name="circuitBreaker"/> is <see langword="null"/>.</exception>
-		public CircuitBreakerPolicy(ICircuitBreaker circuitBreaker, IBulkErrorProcessor processor, bool rethrowIfErrorFilterUnsatisfied = false)
-			: this(SimplePolicyProcessor.CreateFailingOnError(processor, rethrowIfErrorFilterUnsatisfied), circuitBreaker)
+		public CircuitBreakerPolicy(ICircuitBreaker circuitBreaker, IBulkErrorProcessor processor)
+			: this(SimplePolicyProcessor.CreateFailingOnError(processor), circuitBreaker)
 		{
 		}
 
@@ -134,7 +139,7 @@ namespace PoliNorError
 				var wrapped = WrapDelegateIfNeed(action, token);
 				wrapper = wrapped.Wrapper;
 				return _simpleProcessor.Execute(wrapped.Act, token);
-			});
+			}, () => PolicyResult.ForSync());
 			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return HandlePolicyResult(result, token);
@@ -175,7 +180,7 @@ namespace PoliNorError
 				var wrapped = WrapDelegateIfNeed(func, token);
 				wrapper = wrapped.Wrapper;
 				return _simpleProcessor.Execute(wrapped.Fn, token);
-			});
+			}, () => PolicyResult<T>.ForSync());
 			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return HandlePolicyResult(result, token);
@@ -225,7 +230,7 @@ namespace PoliNorError
 					token);
 			}
 
-			var result = ExecutePermitted(() => processor.Execute(func, param, token));
+			var result = ExecutePermitted(() => processor.Execute(func, param, token), () => PolicyResult<T>.ForSync());
 			result.SetPolicyName(PolicyName);
 
 			return HandlePolicyResult(result, token);
@@ -271,7 +276,7 @@ namespace PoliNorError
 				var wrapped = WrapDelegateIfNeed(func, token, configureAwait);
 				wrapper = wrapped.Wrapper;
 				return _simpleProcessor.ExecuteAsync(wrapped.Fn, configureAwait, token);
-			}, configureAwait).ConfigureAwait(configureAwait);
+			}, () => PolicyResult.InitByConfigureAwait(configureAwait), configureAwait).ConfigureAwait(configureAwait);
 			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
@@ -314,7 +319,7 @@ namespace PoliNorError
 				var wrapped = WrapDelegateIfNeed(func, token, configureAwait);
 				wrapper = wrapped.Wrapper;
 				return _simpleProcessor.ExecuteAsync(wrapped.Fn, configureAwait, token);
-			}, configureAwait).ConfigureAwait(configureAwait);
+			}, () => PolicyResult<T>.InitByConfigureAwait(configureAwait), configureAwait).ConfigureAwait(configureAwait);
 			result.SetWrappedPolicyResults(wrapper, PolicyName);
 
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
@@ -384,6 +389,7 @@ namespace PoliNorError
 
 			var result = await ExecutePermittedAsync(
 				() => processor.ExecuteAsync(func, param, configureAwait, token),
+				() => PolicyResult<T>.InitByConfigureAwait(configureAwait),
 				configureAwait).ConfigureAwait(configureAwait);
 			result.SetPolicyName(PolicyName);
 
@@ -606,7 +612,7 @@ namespace PoliNorError
 			// but a half-open trial slot must still be released.
 			if (result.IsCanceled)
 			{
-				AbandonOutcome();
+				AbandonOutcomeSafely();
 				return;
 			}
 
@@ -625,7 +631,7 @@ namespace PoliNorError
 			if (result.IsFailed)
 			{
 				// Filter-excluded failure: no verdict, but release the trial slot.
-				AbandonOutcome();
+				AbandonOutcomeSafely();
 			}
 		}
 

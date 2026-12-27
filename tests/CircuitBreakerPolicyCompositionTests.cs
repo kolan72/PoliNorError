@@ -15,7 +15,7 @@ namespace PoliNorError.Tests
 			int attempts = 0;
 			int delayFuncCalls = 0;
 			Exception delayReceivedError = null;
-			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromMilliseconds(200));
+			var breaker = new ConsecutiveFailureCircuitBreaker(1, TimeSpan.FromMinutes(1));
 			breaker.OnFailure();
 
 			var outerPolicy = new CircuitBreakerPolicy(breaker).Then(
