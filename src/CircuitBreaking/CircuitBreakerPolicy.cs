@@ -45,6 +45,13 @@ namespace PoliNorError
 	/// result handlers run, so handlers cannot influence the breaker state.
 	/// </para>
 	/// <para>
+	/// Cancellation: a pre-canceled token returns a canceled-early result without consulting the breaker — the
+	/// breaker entry method is not called, no circuit slot is consumed and no outcome is recorded. If the token
+	/// is canceled between that check and entry, an <see cref="OperationCanceledException"/> thrown by the breaker
+	/// is caught and mapped to the same canceled-early result; cancellation is never reported as an
+	/// open-circuit denial.
+	/// </para>
+	/// <para>
 	/// Composition: place the breaker as an <b>outer wrapper</b> of a retry policy
 	/// (<c>retryPolicy.Then(circuitBreaker)</c>) so a single entry covers the whole retry sequence and the
 	/// breaker sees the aggregate outcome of the call; place a fallback <b>outside</b> the breaker
@@ -183,19 +190,20 @@ namespace PoliNorError
 				return NoDelegateResult<T>(token);
 			}
 
+			if (token.IsCancellationRequested)
+			{
+				var canceledResult = PolicyResult<T>.ForSync();
+				canceledResult.SetCanceledEarly();
+				canceledResult.SetPolicyName(PolicyName);
+				return HandlePolicyResult(canceledResult, token);
+			}
+
 			if (HasPolicyWrapperFactory)
 			{
 				return Handle(func.Apply(param), token);
 			}
 
 			ThrowIfProcessorIsNotDefault(out SimplePolicyProcessor processor);
-
-			if (token.IsCancellationRequested)
-			{
-				var canceledResult = processor.Execute(func, param, token);
-				canceledResult.SetPolicyName(PolicyName);
-				return HandlePolicyResult(canceledResult, token);
-			}
 
 			var entry = TryEnterCircuit(token);
 			if (!entry.IsPermitted)
@@ -334,19 +342,20 @@ namespace PoliNorError
 				return await NoDelegateResultAsync<T>(configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
+			if (token.IsCancellationRequested)
+			{
+				var canceledResult = PolicyResult<T>.InitByConfigureAwait(configureAwait);
+				canceledResult.SetCanceledEarly();
+				canceledResult.SetPolicyName(PolicyName);
+				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
+			}
+
 			if (HasPolicyWrapperFactory)
 			{
 				return await HandleAsync(func.Apply(param), configureAwait, token).ConfigureAwait(configureAwait);
 			}
 
 			ThrowIfProcessorIsNotDefault(out SimplePolicyProcessor processor);
-
-			if (token.IsCancellationRequested)
-			{
-				var canceledResult = await processor.ExecuteAsync(func, param, configureAwait, token).ConfigureAwait(configureAwait);
-				canceledResult.SetPolicyName(PolicyName);
-				return await HandlePolicyResultAsync(canceledResult, configureAwait, token).ConfigureAwait(configureAwait);
-			}
 
 			var entry = await TryEnterCircuitAsync(token, configureAwait).ConfigureAwait(configureAwait);
 			if (!entry.IsPermitted)
