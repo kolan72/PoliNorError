@@ -796,6 +796,118 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Consume_Permit_And_Not_Refund_When_Permitted_Delegate_Throws()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromMinutes(1), () => 0);
+			var policy = new RateLimitPolicy(limiter);
+
+			var first = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(first.IsFailed, Is.True);
+			Assert.That(first.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+
+			bool ran = false;
+			var second = policy.Handle(() => ran = true);
+
+			Assert.That(second.IsExecutionDenied(), Is.True);
+			Assert.That(ran, Is.False);
+		}
+
+		[Test]
+		public void Should_Consume_Permit_And_Not_Refund_When_Permitted_Delegate_Is_Canceled()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromMinutes(1), () => 0);
+			var policy = new RateLimitPolicy(limiter);
+
+			using (var cts = new CancellationTokenSource())
+			{
+				var first = policy.Handle(() =>
+				{
+					cts.Cancel();
+					throw new OperationCanceledException(cts.Token);
+				}, cts.Token);
+
+				Assert.That(first.IsCanceled, Is.True);
+
+				bool ran = false;
+				var second = policy.Handle(() => ran = true, CancellationToken.None);
+
+				Assert.That(second.IsExecutionDenied(), Is.True);
+				Assert.That(ran, Is.False);
+			}
+		}
+
+		[Test]
+		public async Task Should_Consume_Permit_And_Not_Refund_When_Permitted_Async_Delegate_Throws()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromMinutes(1), () => 0);
+			var policy = new RateLimitPolicy(limiter);
+
+			Func<CancellationToken, Task> func = _ => throw new InvalidOperationException("boom");
+			var first = await policy.HandleAsync(func);
+
+			Assert.That(first.IsFailed, Is.True);
+			Assert.That(first.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+
+			bool ran = false;
+			var second = await policy.HandleAsync(ct =>
+			{
+				ran = true;
+				return Task.CompletedTask;
+			});
+
+			Assert.That(second.IsExecutionDenied(), Is.True);
+			Assert.That(ran, Is.False);
+		}
+
+		[Test]
+		public async Task Should_Consume_Permit_And_Not_Refund_When_Permitted_Async_Delegate_Is_Canceled()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromMinutes(1), () => 0);
+			var policy = new RateLimitPolicy(limiter);
+
+			using (var cts = new CancellationTokenSource())
+			{
+				Func<CancellationToken, Task> func = _ =>
+				{
+					cts.Cancel();
+					throw new OperationCanceledException(cts.Token);
+				};
+				var first = await policy.HandleAsync(func, token: cts.Token);
+
+				Assert.That(first.IsCanceled, Is.True);
+
+				bool ran = false;
+				var second = await policy.HandleAsync(ct =>
+				{
+					ran = true;
+					return Task.CompletedTask;
+				}, token: CancellationToken.None);
+
+				Assert.That(second.IsExecutionDenied(), Is.True);
+				Assert.That(ran, Is.False);
+			}
+		}
+
+		[Test]
+		public void Should_Consume_Permit_And_Not_Refund_When_Error_Filter_Is_Unsatisfied()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromMinutes(1), () => 0);
+			var policy = new RateLimitPolicy(limiter).ExcludeError<InvalidOperationException>();
+
+			var first = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(first.IsFailed, Is.True);
+			Assert.That(first.ErrorFilterUnsatisfied, Is.True);
+
+			bool ran = false;
+			var second = policy.Handle(() => ran = true);
+
+			Assert.That(second.IsExecutionDenied(), Is.True);
+			Assert.That(ran, Is.False);
+		}
+
+		[Test]
 		public void Should_Process_Delegate_Exception_Without_ErrorFilterUnsatisfied_When_Permitted_Filter_Includes()
 		{
 			int processedCount = 0;
