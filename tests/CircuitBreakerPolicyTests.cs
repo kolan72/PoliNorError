@@ -1149,5 +1149,44 @@ namespace PoliNorError.Tests
 			Assert.That(result.LastError, Is.SameAs(processorException));
 			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
 		}
+
+		[Test]
+		public void Should_Not_Set_ErrorFilterUnsatisfied_When_Processor_Fault_Exception_Carries_Marker()
+		{
+			var processorException = new InvalidOperationException("processor failure");
+			processorException.Data[PolinorErrorConsts.EXCEPTION_DATA_ERRORFILTERUNSATISFIED_KEY] = true;
+			var breaker = FakeCircuitBreaker.Permitted();
+			var policy = new CircuitBreakerPolicy(breaker, new ThrowingBulkErrorProcessor(processorException));
+
+			var result = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(processorException));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.FailureCount, Is.Zero);
+		}
+
+		[Test]
+		public async Task Should_Not_Set_ErrorFilterUnsatisfied_When_Processor_Fault_Exception_Carries_Marker_Async()
+		{
+			var processorException = new InvalidOperationException("processor failure");
+			processorException.Data[PolinorErrorConsts.EXCEPTION_DATA_ERRORFILTERUNSATISFIED_KEY] = true;
+			var breaker = FakeCircuitBreaker.Permitted();
+			var policy = new CircuitBreakerPolicy(breaker, new ThrowingBulkErrorProcessor(processorException));
+
+			var result = await policy.HandleAsync(
+				(Func<CancellationToken, Task>)(_ => throw new InvalidOperationException("delegate failure")));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.LastError, Is.SameAs(processorException));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(breaker.AbandonedCount, Is.EqualTo(1));
+			Assert.That(breaker.SuccessCount, Is.Zero);
+			Assert.That(breaker.FailureCount, Is.Zero);
+		}
 	}
 }

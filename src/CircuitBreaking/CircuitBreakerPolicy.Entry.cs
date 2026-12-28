@@ -167,7 +167,6 @@ namespace PoliNorError
 			where T : PolicyResult
 		{
 			result.SetFailedWithError(ex, PolicyResultFailedReason.PolicyProcessorFailed);
-			result.ChangeByErrorData(ex);
 			return result;
 		}
 

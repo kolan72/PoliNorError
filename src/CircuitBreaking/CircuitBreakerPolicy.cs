@@ -48,7 +48,8 @@ namespace PoliNorError
 	/// processor fault) - the exception is converted into a failed <see cref="PolicyResult"/> with
 	/// <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>, the original exception is recorded in
 	/// <see cref="PolicyResult.Errors"/> and <see cref="PolicyResult.LastError"/>, and
-	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> is preserved when applicable. Faults thrown by
+	/// <see cref="PolicyResult.ErrorFilterUnsatisfied"/> is <see langword="false"/> (only this policy's own
+	/// error filter sets it). Faults thrown by
 	/// breaker outcome callbacks (<see cref="ICircuitBreaker.OnSuccess"/>,
 	/// <see cref="ICircuitBreaker.OnFailure"/>, <see cref="ICircuitBreakerAbandonment.OnAbandoned"/>) are
 	/// likewise contained in the returned result instead of escaping. Recording happens before registered
