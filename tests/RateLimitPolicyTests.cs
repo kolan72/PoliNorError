@@ -745,5 +745,70 @@ namespace PoliNorError.Tests
 			Assert.That(invoked, Is.True);
 			Assert.That(capturedParam, Is.EqualTo(42));
 		}
+
+		[Test]
+		public void Should_Return_FailedResult_With_ErrorFilterUnsatisfied_When_Permitted_Delegate_Throws_And_Filter_Excludes()
+		{
+			int processedCount = 0;
+			var thrown = new InvalidOperationException("boom");
+			var limiter = new DelegateRateLimiter(() => RateLimitResult.Permitted);
+			var processor = new BulkErrorProcessor().WithErrorProcessorOf((Exception _) => processedCount++);
+			var policy = new RateLimitPolicy(limiter, processor).ExcludeError<InvalidOperationException>();
+
+			bool handlerRan = false;
+			policy.AddPolicyResultHandler(_ => handlerRan = true);
+
+			var result = policy.Handle(() => throw thrown);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(result.IsExecutionDenied(), Is.False);
+			Assert.That(result.LastError, Is.SameAs(thrown));
+			Assert.That(result.UnprocessedError, Is.SameAs(thrown));
+			Assert.That(processedCount, Is.Zero);
+			Assert.That(handlerRan, Is.True);
+		}
+
+		[Test]
+		public async Task Should_Return_FailedResult_With_ErrorFilterUnsatisfied_Async_When_Permitted_Delegate_Throws_And_Filter_Excludes()
+		{
+			int processedCount = 0;
+			var thrown = new InvalidOperationException("boom");
+			var limiter = new DelegateRateLimiter(_ => Task.FromResult(RateLimitResult.Permitted));
+			var processor = new BulkErrorProcessor().WithErrorProcessorOf((Exception _) => processedCount++);
+			var policy = new RateLimitPolicy(limiter, processor).ExcludeError<InvalidOperationException>();
+
+			bool handlerRan = false;
+			policy.AddPolicyResultHandler(_ => handlerRan = true);
+
+			Func<CancellationToken, Task> func = _ => throw thrown;
+			var result = await policy.HandleAsync(func);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.True);
+			Assert.That(result.IsExecutionDenied(), Is.False);
+			Assert.That(result.LastError, Is.SameAs(thrown));
+			Assert.That(result.UnprocessedError, Is.SameAs(thrown));
+			Assert.That(processedCount, Is.Zero);
+			Assert.That(handlerRan, Is.True);
+		}
+
+		[Test]
+		public void Should_Process_Delegate_Exception_Without_ErrorFilterUnsatisfied_When_Permitted_Filter_Includes()
+		{
+			int processedCount = 0;
+			var limiter = new DelegateRateLimiter(() => RateLimitResult.Permitted);
+			var processor = new BulkErrorProcessor().WithErrorProcessorOf((Exception _) => processedCount++);
+			var policy = new RateLimitPolicy(limiter, processor).IncludeError<InvalidOperationException>();
+
+			var result = policy.Handle(() => throw new InvalidOperationException("boom"));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.ErrorFilterUnsatisfied, Is.False);
+			Assert.That(processedCount, Is.EqualTo(1));
+		}
 	}
 }

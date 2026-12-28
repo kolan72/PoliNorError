@@ -35,6 +35,11 @@ namespace PoliNorError
 	/// on one side of a wrap only (this policy or the outer policy), otherwise one exception is processed twice.
 	/// </para>
 	/// <para>
+	/// A permitted-path delegate exception that does <b>not</b> match the configured error filter is not thrown:
+	/// it is returned as a failed result with <see cref="PolicyResult.ErrorFilterUnsatisfied"/> equal to
+	/// <see langword="true"/> and <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>, without running error processors.
+	/// </para>
+	/// <para>
 	/// Composition: use this policy as an <b>outer wrapper</b> (<c>inner.Then(rateLimit)</c>,
 	/// <c>collection.Then(rateLimit)</c>) so that a rejection prevents the wrapped delegate from running.
 	/// As an element of any sequential chain (<see cref="PolicyCollection"/> and <c>PolicyDelegateCollection</c>)
@@ -61,10 +66,9 @@ namespace PoliNorError
 		/// </summary>
 		/// <param name="rateLimiter">The limiter that gates delegate execution.</param>
 		/// <param name="processor"><see cref="IBulkErrorProcessor"/> applied to exceptions thrown by the delegate.</param>
-		/// <param name="rethrowIfErrorFilterUnsatisfied">Specifies whether an exception is rethrown if the error filter is unsatisfied.</param>
 		/// <exception cref="ArgumentNullException"><paramref name="rateLimiter"/> is <see langword="null"/>.</exception>
-		public RateLimitPolicy(IRateLimiter rateLimiter, IBulkErrorProcessor processor, bool rethrowIfErrorFilterUnsatisfied = false)
-			: this(SimplePolicyProcessor.CreateFailingOnError(processor, rethrowIfErrorFilterUnsatisfied), rateLimiter)
+		public RateLimitPolicy(IRateLimiter rateLimiter, IBulkErrorProcessor processor)
+			: this(SimplePolicyProcessor.CreateFailingOnError(processor), rateLimiter)
 		{
 		}
 

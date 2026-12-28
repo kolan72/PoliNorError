@@ -54,9 +54,9 @@ namespace PoliNorError
 			};
 		}
 
-		internal static SimplePolicyProcessor CreateFailingOnError(IBulkErrorProcessor bulkErrorProcessor, bool rethrowIfErrorFilterUnsatisfied = false)
+		internal static SimplePolicyProcessor CreateFailingOnError(IBulkErrorProcessor bulkErrorProcessor)
 		{
-			return new SimplePolicyProcessor(bulkErrorProcessor, rethrowIfErrorFilterUnsatisfied)
+			return new SimplePolicyProcessor(bulkErrorProcessor)
 			{
 				_failedIfError = true
 			};
