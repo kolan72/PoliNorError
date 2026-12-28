@@ -109,6 +109,54 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Not_Count_Expired_Failures_Toward_Trip_Ratio()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(1), 1.0, 2, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnFailure();
+
+			clock.Advance(TimeSpan.FromSeconds(2));
+
+			breaker.OnSuccess();
+			breaker.OnFailure();
+
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed));
+		}
+
+		[Test]
+		public void Should_Not_Count_Expired_Successes_In_Trip_Denominator()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(1), 0.5, 1, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnSuccess();
+			breaker.OnSuccess();
+			breaker.OnSuccess();
+
+			clock.Advance(TimeSpan.FromSeconds(2));
+
+			breaker.OnFailure();
+
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Open));
+		}
+
+		[Test]
+		public void Should_Prune_Outcome_At_Exact_Window_Boundary()
+		{
+			var clock = new FakeStopwatchClock();
+			var breaker = Breaker(TimeSpan.FromSeconds(1), 0.5, 2, TimeSpan.FromSeconds(1), clock);
+
+			breaker.OnFailure();
+
+			clock.Advance(TimeSpan.FromSeconds(1));
+
+			breaker.OnSuccess();
+
+			Assert.That(breaker.State, Is.EqualTo(CircuitBreakerState.Closed));
+		}
+
+		[Test]
 		public void Should_Permit_Single_Trial_After_BreakDuration_Elapsed()
 		{
 			var clock = new FakeStopwatchClock();

@@ -32,6 +32,8 @@ namespace PoliNorError
 	/// </remarks>
 	public sealed class SlidingWindowCircuitBreaker : CircuitBreakerBase, ICircuitBreakerAbandonment
 	{
+		private const int MinPeakCountForTrim = 64;
+
 		private readonly object _sync = new object();
 
 		private readonly long _windowDurationTicks;
@@ -40,8 +42,10 @@ namespace PoliNorError
 		private readonly long _breakDurationTicks;
 		private readonly long _trialTimeoutTicks;
 		private readonly Func<long> _timestampProvider;
-		private readonly List<Outcome> _outcomes = new List<Outcome>();
+		private Queue<Outcome> _outcomes = new Queue<Outcome>();
 
+		private int _failureCount;
+		private int _peakCount;
 		private CircuitBreakerState _state;
 		private long _openUntil;
 		private long _trialStartedAt;
@@ -285,7 +289,12 @@ namespace PoliNorError
 		private void RecordOutcome(long now, bool isFailure, bool evaluateTripCondition)
 		{
 			PruneOutcomes(now);
-			_outcomes.Add(new Outcome(now, isFailure));
+			_outcomes.Enqueue(new Outcome(now, isFailure));
+			if (isFailure)
+			{
+				_failureCount++;
+			}
+			_peakCount = Math.Max(_peakCount, _outcomes.Count);
 
 			if (evaluateTripCondition && IsTripConditionMet())
 			{
@@ -300,16 +309,7 @@ namespace PoliNorError
 				return false;
 			}
 
-			var failures = 0;
-			for (var i = 0; i < _outcomes.Count; i++)
-			{
-				if (_outcomes[i].IsFailure)
-				{
-					failures++;
-				}
-			}
-
-			return failures / (double)_outcomes.Count >= _failureRatio;
+			return _failureCount / (double)_outcomes.Count >= _failureRatio;
 		}
 
 		private void PruneOutcomes(long now)
@@ -320,16 +320,32 @@ namespace PoliNorError
 			}
 
 			var cutoff = now - _windowDurationTicks;
-			var expired = 0;
-			while (expired < _outcomes.Count && _outcomes[expired].Timestamp <= cutoff)
+			while (_outcomes.Count > 0 && _outcomes.Peek().Timestamp <= cutoff)
 			{
-				expired++;
+				var outcome = _outcomes.Dequeue();
+				if (outcome.IsFailure)
+				{
+					_failureCount--;
+				}
 			}
 
-			if (expired > 0)
+			TrimOutcomesIfNeeded();
+		}
+
+		private void TrimOutcomesIfNeeded()
+		{
+			if (_peakCount < MinPeakCountForTrim || _outcomes.Count > _peakCount / 4)
 			{
-				_outcomes.RemoveRange(0, expired);
+				return;
 			}
+
+			var trimmed = new Queue<Outcome>(_outcomes.Count);
+			while (_outcomes.Count > 0)
+			{
+				trimmed.Enqueue(_outcomes.Dequeue());
+			}
+			_outcomes = trimmed;
+			_peakCount = trimmed.Count;
 		}
 
 		private void OpenCircuit(long now)
