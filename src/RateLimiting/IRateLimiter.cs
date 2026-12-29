@@ -20,6 +20,13 @@ namespace PoliNorError
 	/// <para>
 	/// One instance represents one budget scope; a single limiter instance may be shared by several policies.
 	/// </para>
+	/// <para>
+	/// Direct implementations are responsible for synchronizing their own state. Prefer deriving from
+	/// <see cref="RateLimiterBase"/>, which serializes acquisitions and performs cancellation checks (including
+	/// cancellation while waiting for the internal lock) for you. An async-native limiter that overrides
+	/// <see cref="RateLimiterBase.TryAcquireAsync"/> owns that method's synchronization.
+	/// <see cref="DelegateRateLimiter"/> adds no locking over the user-supplied delegate.
+	/// </para>
 	/// </remarks>
 	public interface IRateLimiter
 	{

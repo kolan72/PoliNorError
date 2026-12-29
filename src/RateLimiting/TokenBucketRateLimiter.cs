@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Threading;
 
 namespace PoliNorError
 {
@@ -9,8 +8,6 @@ namespace PoliNorError
 	/// </summary>
 	public sealed class TokenBucketRateLimiter : RateLimiterBase
 	{
-		private readonly object _sync = new object();
-
 		private readonly double _capacity;
 		private readonly double _refillRatePerSecond;
 		private readonly Func<long> _timestampProvider;
@@ -49,32 +46,25 @@ namespace PoliNorError
 		}
 
 		/// <summary>
-		/// Synchronously attempts to acquire one token from the bucket.
+		/// Attempts to acquire one token from the bucket while holding the internal lock.
 		/// </summary>
-		/// <param name="token">A cancellation token to cancel the acquisition attempt.</param>
 		/// <returns>
 		/// A permitted <see cref="RateLimitResult"/> when at least one token is available, otherwise a denied result whose
 		/// <see cref="RateLimitResult.RetryAfter"/> is the time needed to accumulate one token,
 		/// or <see langword="null"/> when that delay cannot be represented as a <see cref="TimeSpan"/>.
 		/// </returns>
-		/// <exception cref="OperationCanceledException"><paramref name="token"/> has been canceled.</exception>
-		public override RateLimitResult TryAcquire(CancellationToken token = default)
+		protected override RateLimitResult TryAcquireCore()
 		{
-			token.ThrowIfCancellationRequested();
+			var now = _timestampProvider();
+			Refill(now);
 
-			lock (_sync)
+			if (_tokens >= 1)
 			{
-				var now = _timestampProvider();
-				Refill(now);
-
-				if (_tokens >= 1)
-				{
-					_tokens -= 1;
-					return RateLimitResult.Permitted;
-				}
-
-				return RateLimitResult.Denied(GetRetryAfter());
+				_tokens -= 1;
+				return RateLimitResult.Permitted;
 			}
+
+			return RateLimitResult.Denied(GetRetryAfter());
 		}
 
 		private TimeSpan? GetRetryAfter()

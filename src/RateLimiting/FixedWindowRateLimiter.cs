@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Threading;
 
 namespace PoliNorError
 {
@@ -9,8 +8,6 @@ namespace PoliNorError
 	/// </summary>
 	public sealed class FixedWindowRateLimiter : RateLimiterBase
 	{
-		private readonly object _sync = new object();
-
 		private readonly int _permitLimit;
 		private readonly long _windowDurationTicks;
 		private readonly Func<long> _timestampProvider;
@@ -54,31 +51,24 @@ namespace PoliNorError
 		}
 
 		/// <summary>
-		/// Synchronously attempts to acquire one permit within the current window.
+		/// Attempts to acquire one permit within the current window while holding the internal lock.
 		/// </summary>
-		/// <param name="token">A cancellation token to cancel the acquisition attempt.</param>
 		/// <returns>
 		/// A permitted <see cref="RateLimitResult"/> when a permit is available, otherwise a denied result whose
 		/// <see cref="RateLimitResult.RetryAfter"/> is the time left until the window ends.
 		/// </returns>
-		/// <exception cref="OperationCanceledException"><paramref name="token"/> has been canceled.</exception>
-		public override RateLimitResult TryAcquire(CancellationToken token = default)
+		protected override RateLimitResult TryAcquireCore()
 		{
-			token.ThrowIfCancellationRequested();
+			var now = _timestampProvider();
+			RotateWindowIfNeeded(now);
 
-			lock (_sync)
+			if (_permitCount < _permitLimit)
 			{
-				var now = _timestampProvider();
-				RotateWindowIfNeeded(now);
-
-				if (_permitCount < _permitLimit)
-				{
-					_permitCount++;
-					return RateLimitResult.Permitted;
-				}
-
-				return RateLimitResult.Denied(GetRetryAfter(now));
+				_permitCount++;
+				return RateLimitResult.Permitted;
 			}
+
+			return RateLimitResult.Denied(GetRetryAfter(now));
 		}
 
 		private void RotateWindowIfNeeded(long now)

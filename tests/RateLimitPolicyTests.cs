@@ -908,6 +908,61 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Share_Permit_Budget_When_Policies_Share_Limiter_Concurrently()
+		{
+			const int permitLimit = 5;
+			const int callsPerPolicy = 4;
+			var limiter = new FixedWindowRateLimiter(permitLimit, TimeSpan.FromMinutes(1), () => 0L);
+			var policies = new[]
+			{
+				new RateLimitPolicy(limiter),
+				new RateLimitPolicy(limiter)
+			};
+			var executions = 0;
+			var denied = 0;
+			var errors = 0;
+
+			using (var startSignal = new ManualResetEventSlim(false))
+			{
+				var threads = new Thread[policies.Length];
+				for (var i = 0; i < policies.Length; i++)
+				{
+					var policy = policies[i];
+					threads[i] = new Thread(() =>
+					{
+						startSignal.Wait();
+						for (var j = 0; j < callsPerPolicy; j++)
+						{
+							try
+							{
+								var result = policy.Handle(() => { Interlocked.Increment(ref executions); });
+								if (result.IsExecutionDenied())
+								{
+									Interlocked.Increment(ref denied);
+								}
+							}
+							catch (Exception)
+							{
+								Interlocked.Increment(ref errors);
+							}
+						}
+					});
+					threads[i].Start();
+				}
+
+				startSignal.Set();
+				foreach (var thread in threads)
+				{
+					Assert.That(thread.Join(TimeSpan.FromSeconds(10)), Is.True, "worker thread did not finish");
+				}
+			}
+
+			Assert.That(errors, Is.Zero);
+			Assert.That(executions, Is.EqualTo(permitLimit));
+			Assert.That(denied, Is.EqualTo(policies.Length * callsPerPolicy - permitLimit));
+		}
+
+		[Test]
 		public void Should_Process_Delegate_Exception_Without_ErrorFilterUnsatisfied_When_Permitted_Filter_Includes()
 		{
 			int processedCount = 0;

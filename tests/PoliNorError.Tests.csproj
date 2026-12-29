@@ -228,6 +228,7 @@
     <Compile Include="DelegateRateLimiterTests.cs" />
     <Compile Include="FixedWindowRateLimiterTests.cs" />
     <Compile Include="TokenBucketRateLimiterTests.cs" />
+    <Compile Include="RateLimiterBaseTests.cs" />
     <Compile Include="CircuitBreakerTestDoubles.cs" />
     <Compile Include="ConsecutiveFailureCircuitBreakerTests.cs" />
     <Compile Include="SlidingWindowCircuitBreakerTests.cs" />

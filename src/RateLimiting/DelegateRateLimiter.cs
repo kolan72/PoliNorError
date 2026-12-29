@@ -16,6 +16,11 @@ namespace PoliNorError
 	/// This behavior is a deliberate, supported trade-off: use the asynchronous <c>HandleAsync</c> methods of
 	/// <see cref="RateLimitPolicy"/> with such a limiter — never block on the asynchronous acquisition.
 	/// </para>
+	/// <para>
+	/// <b>Thread safety — no synchronization is added.</b> The configured delegate is invoked directly; when it
+	/// reads or mutates shared state, the delegate or its owner must synchronize (for example, lock inside the
+	/// delegate). For an automatically serialized limiter, derive from <see cref="RateLimiterBase"/> instead.
+	/// </para>
 	/// </remarks>
 	public sealed class DelegateRateLimiter : IRateLimiter
 	{

@@ -129,6 +129,55 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Grant_Exactly_PermitLimit_When_AcquiringConcurrently()
+		{
+			const int permitLimit = 7;
+			const int threadCount = 8;
+			var limiter = new FixedWindowRateLimiter(permitLimit, TimeSpan.FromSeconds(10), () => 0L);
+			var permitted = 0;
+			var denied = 0;
+			var errors = 0;
+
+			using (var startSignal = new ManualResetEventSlim(false))
+			{
+				var threads = new Thread[threadCount];
+				for (var i = 0; i < threadCount; i++)
+				{
+					threads[i] = new Thread(() =>
+					{
+						startSignal.Wait();
+						try
+						{
+							if (limiter.TryAcquire().IsPermitted)
+							{
+								Interlocked.Increment(ref permitted);
+							}
+							else
+							{
+								Interlocked.Increment(ref denied);
+							}
+						}
+						catch (Exception)
+						{
+							Interlocked.Increment(ref errors);
+						}
+					});
+					threads[i].Start();
+				}
+
+				startSignal.Set();
+				foreach (var thread in threads)
+				{
+					Assert.That(thread.Join(TimeSpan.FromSeconds(10)), Is.True, "worker thread did not finish");
+				}
+			}
+
+			Assert.That(errors, Is.Zero);
+			Assert.That(permitted, Is.EqualTo(permitLimit));
+			Assert.That(denied, Is.EqualTo(threadCount - permitLimit));
+		}
+
+		[Test]
 		public void Should_HandleBackwardTimeJump_WithoutResettingPermits()
 		{
 			var limiter = new FixedWindowRateLimiter(3, TimeSpan.FromSeconds(5), Timestamp);

@@ -136,6 +136,55 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Grant_Exactly_Capacity_When_AcquiringConcurrently()
+		{
+			const double capacity = 5;
+			const int threadCount = 8;
+			var limiter = new TokenBucketRateLimiter(capacity, 1, () => 0L);
+			var permitted = 0;
+			var denied = 0;
+			var errors = 0;
+
+			using (var startSignal = new ManualResetEventSlim(false))
+			{
+				var threads = new Thread[threadCount];
+				for (var i = 0; i < threadCount; i++)
+				{
+					threads[i] = new Thread(() =>
+					{
+						startSignal.Wait();
+						try
+						{
+							if (limiter.TryAcquire().IsPermitted)
+							{
+								Interlocked.Increment(ref permitted);
+							}
+							else
+							{
+								Interlocked.Increment(ref denied);
+							}
+						}
+						catch (Exception)
+						{
+							Interlocked.Increment(ref errors);
+						}
+					});
+					threads[i].Start();
+				}
+
+				startSignal.Set();
+				foreach (var thread in threads)
+				{
+					Assert.That(thread.Join(TimeSpan.FromSeconds(10)), Is.True, "worker thread did not finish");
+				}
+			}
+
+			Assert.That(errors, Is.Zero);
+			Assert.That(permitted, Is.EqualTo((int)capacity));
+			Assert.That(denied, Is.EqualTo(threadCount - (int)capacity));
+		}
+
+		[Test]
 		public void Should_RecoverFromBackwardTimeJump()
 		{
 			var limiter = new TokenBucketRateLimiter(1, 1, Timestamp);
