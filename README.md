@@ -19,6 +19,7 @@ Heavily inspired by  [Polly](https://github.com/App-vNext/Polly).
 - [FallbackPolicy](#fallbackpolicy)
 - [Retry-Then-Fallback](#retry-then-fallback)
 - [SimplePolicy](#simplepolicy)
+- [TimeoutPolicy](#timeoutpolicy)
 - [PolicyDelegate](#policydelegate)
 - [PolicyDelegateCollection](#policydelegatecollection)
 - [PolicyDelegateCollectionResult](#policydelegatecollectionresult)
@@ -34,6 +35,7 @@ Heavily inspired by  [Polly](https://github.com/App-vNext/Polly).
 ## Key Features
 - Implements two commonly used resiliency patterns - Retry and Fallback.
 - Also provides `SimplePolicy` for simple handling.
+- Gate-based execution timeout: `TimeoutPolicy` enforces a non-cooperative deadline and denies executions for a cooldown after a breach.
 - Put emphasize on error handling within the catch block.
 - Extensibility: error handling within the catch block can be extended by error processors.
 - Simplicity: one policy type for sync and async, and a generic and not generic delegate.
@@ -734,6 +736,41 @@ var result = policy.Handle(() => File.Copy(source, dest));
 ```
 The failed flag matters in three places: as an element of a `PolicyCollection` or a `PolicyDelegateCollection` a handled error does **not** stop the sequential chain — the next element runs and the final result reports the failure (the opposite of the early-exit behavior of a default `SimplePolicy` mentioned above); as an inner policy of `WrapUp`/`Then` the wrapper rethrows `PolicyResult.UnprocessedError` to the outer policy, so an outer retry or fallback reacts to the original exception (the same way `RateLimitPolicy` does); and standalone or in a pipeline callers get a single authoritative `PolicyResult.IsFailed` flag instead of inspecting `PolicyResult.NoError`.  
 The default `PolicyResult.PolicyName` is still `SimplePolicy`, so use `WithPolicyName` if results must be distinguishable from a default instance.
+
+### TimeoutPolicy
+`TimeoutPolicy` limits how long a delegate may run. It is a gate policy: when a permitted attempt exceeds its execution budget, the gate opens for a cooldown and further executions are denied until the cooldown elapses.
+
+```csharp
+var policy = new TimeoutPolicy(
+    timeout: TimeSpan.FromSeconds(2),          // execution budget
+    openDuration: TimeSpan.FromSeconds(30));   // how long the gate stays open after a breach
+
+var result = policy.Handle(() => CallSlowService());
+
+// A breach is a failed result with a synthetic TimeoutPolicyException in result.Errors.
+// A denial while the gate is open is PolicyResultFailedReason.ExecutionDenied:
+if (result.IsTimeoutOpen())
+{
+    var wait = result.GetTimeoutRetryAfter();  // TimeSpan? remaining cooldown
+}
+```
+
+Key points:
+- `timeout` and `openDuration` must be greater than `TimeSpan.Zero`; there is no gate-disabled mode.
+- The deadline is enforced **non-cooperatively**: a synchronous delegate runs on the thread pool and is raced against the timeout; an asynchronous delegate is raced against a delay. When the budget is exceeded the delegate keeps running in the background and is abandoned — the policy does not interrupt it.
+- A breach records a synthetic `TimeoutPolicyException` in `PolicyResult.Errors`/`LastError`, fails the result with `PolicyResultFailedReason.PolicyProcessorFailed`, and opens the gate for `openDuration`. `PolicyResult.PolicyName` defaults to `TimeoutPolicy`.
+- While the gate is open, a denied execution does not run the delegate and returns a result failed with `PolicyResultFailedReason.ExecutionDenied`, recording a `TimeoutOpenException` whose `RetryAfter` is the remaining cooldown. Inspect it with `IsTimeoutOpen()` / `GetTimeoutRetryAfter()`.
+- Only a breach opens the gate: successes, delegate exceptions, cancellations and denials leave the gate unchanged. A `TimeoutPolicyException` thrown by the delegate itself is indistinguishable from a policy-imposed breach and trips the gate the same way.
+- Error filters and error processors apply on the **permitted** path only (to the delegate's exceptions and the synthetic `TimeoutPolicyException`), tagged with `PolicyAlias.Simple`. Denials bypass them. `ExcludeError<TimeoutPolicyException>()` prevents a breach from opening the gate (the result then carries `ErrorFilterUnsatisfied = true`).
+- Cancellation: a pre-canceled token returns a canceled-early result without consulting the gate. If the token is canceled during execution the result is failed and canceled and the gate is not opened; cancellation wins over a simultaneous deadline.
+- A permitted delegate exception is handled and the returned result is **failed** with `PolicyResultFailedReason.PolicyProcessorFailed` (not canceled, not `ExecutionDenied`), and as an inner policy the wrapper rethrows it to the outer policy. Configure error processors on only one side of a wrap to avoid processing one exception twice.
+
+Composition guidance:
+- **Whole-sequence budget:** `retryPolicy.Then(timeoutPolicy)` (or `retryPolicy.WrapWithTimeout(...)`) puts the timeout **outside** the retry policy so a single budget covers the whole retry sequence.
+- **Per-attempt budget:** `timeoutPolicy.Then(retryPolicy)` puts retry outside the timeout policy, so each attempt gets a fresh budget. Once the gate is open, every retry hits a denial; add `ExcludeError<TimeoutOpenException>()` to the retry policy so a denial stops retrying instead of burning attempts (or wait out the cooldown before retrying).
+- **Degraded serving:** `timeoutPolicy.Then(fallbackPolicy)` puts a fallback **outside** the timeout policy so both a breach and an open-gate denial are served by the fallback.
+- **Chains:** as an element of a `PolicyCollection` or `PolicyDelegateCollection`, an open-gate denial (`ExecutionDenied`) stops the chain; a breach (`PolicyProcessorFailed`) does not. `collection.WrapWithTimeout(...)` or `timeoutPolicy.Then(collection)` budgets the whole collection once.
+- **Pipelines:** `TimeoutPolicy` is a supported step policy for `PipelineFuncBuilder` and `AsyncPipelineFuncBuilder`; a denial or breach fails the pipeline and stops the remaining steps.
 
 ### PolicyDelegate
 A `PolicyDelegate` just pack delegate with a policy into a single object.
@@ -1485,7 +1522,7 @@ var result = await pipeline("hello", CancellationToken.None);
 // result.Result == 10
 ```
 
-Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, and `CircuitBreakerPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
+Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, `CircuitBreakerPolicy`, and `TimeoutPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
 
 ### Calling Func and Action delegates in a resilient manner
 There are delegate extension methods that allow aforementioned delegates to be called in a resilient manner.  
@@ -1614,7 +1651,7 @@ For quick, one-off error handling without complex logic, a policy processor is o
 
 **Create a Resilience Strategy**
 - **Retry followed by a fallback** is common: retry a few times, then if still failing, fallback to safe defaults. You can do that via `PolicyCollection` or by wrapping one policy in another with `WrapPolicy` / `WrapUp`.
-- Another pattern is **sequential handling** with the `PolicyDelegateCollection`: if the first `PolicyDelegate` fails, move on to a next. A gate rejection (`PolicyResultFailedReason.ExecutionDenied`) stops the chain instead: remaining policies are skipped. The rejection comes from a `RateLimitPolicy` with no permit or from a `CircuitBreakerPolicy` whose circuit is open (recorded as a `CircuitBreakerOpenException`, inspectable with `IsCircuitBreakerOpen()`).
+- Another pattern is **sequential handling** with the `PolicyDelegateCollection`: if the first `PolicyDelegate` fails, move on to a next. A gate rejection (`PolicyResultFailedReason.ExecutionDenied`) stops the chain instead: remaining policies are skipped. The rejection comes from a `RateLimitPolicy` with no permit, from a `CircuitBreakerPolicy` whose circuit is open (recorded as a `CircuitBreakerOpenException`, inspectable with `IsCircuitBreakerOpen()`), or from a `TimeoutPolicy` whose gate is open (recorded as a `TimeoutOpenException`, inspectable with `IsTimeoutOpen()`).
 
 ### RetryPolicy
 
@@ -1638,6 +1675,14 @@ For quick, one-off error handling without complex logic, a policy processor is o
 - **Set `rethrowIfErrorFilterUnsatisfied: true` in `SimplePolicy`** to rethrow unhandled exceptions and manually catch them for custom logic.
 - **Prefer `PolicyResult.NoError`** over `IsSuccess` with generic delegates to safely retrieve the `Result`.
 - **Use `SimplePolicy.CreateFailingOnError()`** when a handled exception must mark `PolicyResult.IsFailed` — as a collection element so the chain continues to the next policy, or as a wrapped policy so the wrapper rethrows the original exception to the outer policy.
+
+### TimeoutPolicy
+
+- **The deadline is non-cooperative.** A synchronous delegate runs on the thread pool and, when the budget expires, keeps running in the background; keep timed-out work idempotent or cancellation-aware.
+- **Budget the right level:** put the timeout **outside** a retry policy (`retryPolicy.Then(timeoutPolicy)`) for one budget over the whole retry sequence, or **inside** it (`timeoutPolicy.Then(retryPolicy)`) for a budget per attempt.
+- **Don't spin on an open gate.** A retry policy outside a `TimeoutPolicy` should `ExcludeError<TimeoutOpenException>()` so a denial stops retrying instead of burning attempts.
+- **Use `ExcludeError<TimeoutPolicyException>()` only deliberately:** it stops a breach from opening the gate, leaving the result with `ErrorFilterUnsatisfied = true`.
+- **Serve degraded results with a fallback outside the timeout:** `timeoutPolicy.Then(fallbackPolicy)` covers both breaches and open-gate denials.
 
 ### Error Processors
 
