@@ -6,6 +6,12 @@ namespace PoliNorError
 	/// <summary>
 	/// A rate limiter that grants permits from a bucket refilled continuously at a fixed rate.
 	/// </summary>
+	/// <remarks>
+	/// The bucket starts with a configurable number of tokens. The two-argument constructor starts the bucket full,
+	/// while other overloads allow starting empty or partially filled. The refill clock starts at construction, so time
+	/// elapsed between construction and the first acquisition counts toward refilling the bucket.
+	/// When the bucket starts with fewer than one token, acquisitions are denied until enough tokens accrue.
+	/// </remarks>
 	public sealed class TokenBucketRateLimiter : RateLimiterBase
 	{
 		private readonly double _capacity;
@@ -23,11 +29,28 @@ namespace PoliNorError
 		/// <param name="refillRatePerSecond">The number of tokens added per second; must be a finite number greater than zero.</param>
 		/// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is NaN, infinite or less than 1, or <paramref name="refillRatePerSecond"/> is NaN, infinite or not positive.</exception>
 		public TokenBucketRateLimiter(double capacity, double refillRatePerSecond)
-			: this(capacity, refillRatePerSecond, null)
+			: this(capacity, refillRatePerSecond, capacity)
+		{
+		}
+
+		/// <summary>
+		/// Initializes a new instance of the <see cref="TokenBucketRateLimiter"/> class with the specified initial number of tokens.
+		/// </summary>
+		/// <param name="capacity">The maximum number of tokens; must be a finite number greater than or equal to 1.</param>
+		/// <param name="refillRatePerSecond">The number of tokens added per second; must be a finite number greater than zero.</param>
+		/// <param name="initialTokens">The number of tokens the bucket starts with; must be a finite number in the range [0, <paramref name="capacity"/>].</param>
+		/// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is NaN, infinite or less than 1, <paramref name="refillRatePerSecond"/> is NaN, infinite or not positive, or <paramref name="initialTokens"/> is NaN, infinite, negative or greater than <paramref name="capacity"/>.</exception>
+		public TokenBucketRateLimiter(double capacity, double refillRatePerSecond, double initialTokens)
+			: this(capacity, refillRatePerSecond, initialTokens, null)
 		{
 		}
 
 		internal TokenBucketRateLimiter(double capacity, double refillRatePerSecond, Func<long> timestampProvider)
+			: this(capacity, refillRatePerSecond, capacity, timestampProvider)
+		{
+		}
+
+		internal TokenBucketRateLimiter(double capacity, double refillRatePerSecond, double initialTokens, Func<long> timestampProvider)
 		{
 			if (double.IsNaN(capacity) || double.IsInfinity(capacity) || capacity < 1)
 			{
@@ -37,11 +60,15 @@ namespace PoliNorError
 			{
 				throw new ArgumentOutOfRangeException(nameof(refillRatePerSecond), refillRatePerSecond, $"{nameof(refillRatePerSecond)} must be a finite number greater than zero.");
 			}
+			if (double.IsNaN(initialTokens) || double.IsInfinity(initialTokens) || initialTokens < 0 || initialTokens > capacity)
+			{
+				throw new ArgumentOutOfRangeException(nameof(initialTokens), initialTokens, $"{nameof(initialTokens)} must be a finite number greater than or equal to 0 and less than or equal to {nameof(capacity)}.");
+			}
 
 			_capacity = capacity;
 			_refillRatePerSecond = refillRatePerSecond;
 			_timestampProvider = timestampProvider ?? Stopwatch.GetTimestamp;
-			_tokens = capacity;
+			_tokens = initialTokens;
 			_lastTimestamp = _timestampProvider();
 		}
 

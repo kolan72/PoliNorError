@@ -185,6 +185,91 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_StartEmpty_When_InitialTokensIsZero()
+		{
+			var limiter = new TokenBucketRateLimiter(1, 1, 0, Timestamp);
+
+			var denied = limiter.TryAcquire();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter.Value.TotalSeconds, Is.EqualTo(1.0).Within(0.001));
+
+			_now += (long)(1.0 * Stopwatch.Frequency);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Respect_InitialTokens()
+		{
+			var limiter = new TokenBucketRateLimiter(5, 1, 2, Timestamp);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.False);
+
+			_now += (long)(100 * Stopwatch.Frequency);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.False);
+		}
+
+		[Test]
+		public void Should_CountRefillFromConstruction_When_InitialTokensIsZero()
+		{
+			var limiter = new TokenBucketRateLimiter(1, 1, 0, Timestamp);
+
+			_now += (long)(1.0 * Stopwatch.Frequency);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_Return_RetryAfter_ForPartialInitialTokens()
+		{
+			var limiter = new TokenBucketRateLimiter(2, 1, 0.5, Timestamp);
+
+			var denied = limiter.TryAcquire();
+
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter.Value.TotalSeconds, Is.EqualTo(0.5).Within(0.01));
+		}
+
+		[Test]
+		public void Should_ThrowArgumentOutOfRange_When_InvalidInitialTokens()
+		{
+			var negative = Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(2, 1, -0.1));
+			Assert.That(negative.ParamName, Is.EqualTo("initialTokens"));
+
+			var aboveCapacity = Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(2, 1, 2.1));
+			Assert.That(aboveCapacity.ParamName, Is.EqualTo("initialTokens"));
+
+			var nan = Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(2, 1, double.NaN));
+			Assert.That(nan.ParamName, Is.EqualTo("initialTokens"));
+
+			var positiveInfinity = Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(2, 1, double.PositiveInfinity));
+			Assert.That(positiveInfinity.ParamName, Is.EqualTo("initialTokens"));
+
+			var negativeInfinity = Assert.Throws<ArgumentOutOfRangeException>(() => new TokenBucketRateLimiter(2, 1, double.NegativeInfinity));
+			Assert.That(negativeInfinity.ParamName, Is.EqualTo("initialTokens"));
+		}
+
+		[Test]
+		public void Should_Accept_BoundaryInitialTokens()
+		{
+			var empty = new TokenBucketRateLimiter(2, 1, 0, Timestamp);
+			Assert.That(empty.TryAcquire().IsPermitted, Is.False);
+
+			var full = new TokenBucketRateLimiter(2, 1, 2, Timestamp);
+			Assert.That(full.TryAcquire().IsPermitted, Is.True);
+			Assert.That(full.TryAcquire().IsPermitted, Is.True);
+			Assert.That(full.TryAcquire().IsPermitted, Is.False);
+		}
+
+		[Test]
 		public void Should_RecoverFromBackwardTimeJump()
 		{
 			var limiter = new TokenBucketRateLimiter(1, 1, Timestamp);
