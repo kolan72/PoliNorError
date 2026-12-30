@@ -357,6 +357,8 @@ namespace PoliNorError.Tests
             Assert.That(error.Message, Does.Contain("FallbackPolicy"));
             Assert.That(error.Message, Does.Contain("SimplePolicy"));
             Assert.That(error.Message, Does.Contain("RateLimitPolicy"));
+            Assert.That(error.Message, Does.Contain("CircuitBreakerPolicy"));
+            Assert.That(error.Message, Does.Contain("TimeoutPolicy"));
         }
 
         [Test]
@@ -402,9 +404,10 @@ namespace PoliNorError.Tests
             var retryResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new RetryPolicy(1)).Build()(1, CancellationToken.None);
             var fallbackResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new FallbackPolicy().WithFallbackFunc(() => "fallback")).Build()(1, CancellationToken.None);
             var rateLimitResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new RateLimitPolicy(new DelegateRateLimiter(() => RateLimitResult.Permitted))).Build()(1, CancellationToken.None);
+            var timeoutResult = PipelineFuncBuilder.StartWith((Func<int, string>)func, new TimeoutPolicy(BlockingWorkload.LongTimeout, TimeSpan.FromSeconds(10))).Build()(1, CancellationToken.None);
 
             // Assert
-            foreach (var result in new[] { simpleResult, retryResult, fallbackResult, rateLimitResult })
+            foreach (var result in new[] { simpleResult, retryResult, fallbackResult, rateLimitResult, timeoutResult })
             {
                 Assert.That(result.IsFailed, Is.False);
                 Assert.That(result.Result, Is.EqualTo("1"));

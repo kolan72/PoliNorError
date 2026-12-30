@@ -120,6 +120,13 @@ namespace PoliNorError
 				.SetPolicyName(policyName);
 		}
 
+		internal static T WithTimeoutDenialAndPolicyNameFrom<T>(this T rejectedResult, TimeSpan? retryAfter, string policyName) where T : PolicyResult
+		{
+			return rejectedResult
+				.SetFailedWithError(new TimeoutOpenException(retryAfter), PolicyResultFailedReason.ExecutionDenied)
+				.SetPolicyName(policyName);
+		}
+
 		internal async static Task<PolicyResult> HandleResultMisc(this PolicyResult policyRetryResult, IEnumerable<IHandlerRunner> handlerRunners, bool configureAwait, CancellationToken token)
 		{
 			var curRes = policyRetryResult;

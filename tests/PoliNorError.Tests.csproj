@@ -238,6 +238,16 @@
     <Compile Include="CircuitBreakerPolicyChainStopTests.cs" />
     <Compile Include="CircuitBreakerPolicyWrapExtensionsTests.cs" />
     <Compile Include="CircuitBreakerPipelineTests.cs" />
+    <Compile Include="TimeoutPolicyTestDoubles.cs" />
+    <Compile Include="TimeoutPolicyProcessorTests.cs" />
+    <Compile Include="TimeoutPolicyProcessorTypedErrorProcessorRegistrationTests.cs" />
+    <Compile Include="TimeoutPolicyTests.cs" />
+    <Compile Include="TimeoutPolicyAsyncTests.cs" />
+    <Compile Include="TimeoutPolicyCompositionTests.cs" />
+    <Compile Include="TimeoutPolicyChainStopTests.cs" />
+    <Compile Include="TimeoutPolicyWrapExtensionsTests.cs" />
+    <Compile Include="TimeoutPolicyResultExtensionsTests.cs" />
+    <Compile Include="TimeoutPipelineTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />

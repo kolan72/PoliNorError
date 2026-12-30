@@ -472,8 +472,8 @@ namespace PoliNorError
 		/// </summary>
 		UnsupportedPolicy,
 		/// <summary>
-		/// The policy declined to execute the delegate (for example, no rate-limit permit was available
-		/// or the circuit of a <see cref="CircuitBreakerPolicy"/> was open).
+		/// The policy declined to execute the delegate (for example, no rate-limit permit was available,
+		/// the circuit of a <see cref="CircuitBreakerPolicy"/> was open, or the gate of a <see cref="TimeoutPolicy"/> was open).
 		/// The policy itself ran and returned a failed result.
 		/// In sequential policy chains a result with this reason stops the chain:
 		/// remaining policies are not executed.
