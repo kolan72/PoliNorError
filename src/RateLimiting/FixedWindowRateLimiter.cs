@@ -6,6 +6,24 @@ namespace PoliNorError
 	/// <summary>
 	/// A rate limiter that allows a fixed number of permits per fixed time window.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The first window starts when the limiter is created. When the active window expires, the next window starts
+	/// at the first acquisition attempt after expiry, not at the previous window start plus the window length.
+	/// Windows therefore do not stay aligned to a fixed grid or wall clock, and boundaries can drift over time
+	/// when traffic is sparse around boundaries.
+	/// </para>
+	/// <para>
+	/// If several window lengths elapse while the limiter is idle, they collapse into a single rotation and the new
+	/// window starts at the timestamp of that first acquisition attempt. At most <c>permitLimit</c> permits are
+	/// granted per window, and a window is never shorter than the configured window length.
+	/// </para>
+	/// <para>
+	/// <see cref="RateLimitResult.RetryAfter"/> is computed from the active window's actual start, so it reports
+	/// the real time remaining until that window ends (never more than the window length, and shorter when the
+	/// window was re-anchored).
+	/// </para>
+	/// </remarks>
 	public sealed class FixedWindowRateLimiter : RateLimiterBase
 	{
 		private readonly int _permitLimit;
@@ -19,8 +37,9 @@ namespace PoliNorError
 		/// Initializes a new instance of the <see cref="FixedWindowRateLimiter"/> class.
 		/// </summary>
 		/// <param name="permitLimit">The maximum number of permits granted per window; must be greater than zero.</param>
-		/// <param name="window">The length of the window; must be greater than zero.</param>
+		/// <param name="window">The length of the window; must be greater than zero. This is the minimum time between window starts, not a wall-clock alignment guarantee.</param>
 		/// <exception cref="ArgumentOutOfRangeException"><paramref name="permitLimit"/> or <paramref name="window"/> is not positive.</exception>
+		/// <remarks>The first window starts at construction.</remarks>
 		public FixedWindowRateLimiter(int permitLimit, TimeSpan window)
 			: this(permitLimit, window, null)
 		{
@@ -30,9 +49,10 @@ namespace PoliNorError
 		/// Initializes a new instance of the <see cref="FixedWindowRateLimiter"/> class with a custom timestamp provider.
 		/// </summary>
 		/// <param name="permitLimit">The maximum number of permits granted per window; must be greater than zero.</param>
-		/// <param name="window">The length of the window; must be greater than zero.</param>
+		/// <param name="window">The length of the window; must be greater than zero. This is the minimum time between window starts, not a wall-clock alignment guarantee.</param>
 		/// <param name="timestampProvider">A function that returns the current timestamp in Stopwatch ticks, or null to use the default.</param>
 		/// <exception cref="ArgumentOutOfRangeException"><paramref name="permitLimit"/> or <paramref name="window"/> is not positive.</exception>
+		/// <remarks>The first window starts at construction, using the timestamp returned by <paramref name="timestampProvider"/> at that moment.</remarks>
 		internal FixedWindowRateLimiter(int permitLimit, TimeSpan window, Func<long> timestampProvider)
 		{
 			if (permitLimit <= 0)

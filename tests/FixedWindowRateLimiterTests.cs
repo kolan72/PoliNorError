@@ -178,6 +178,53 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_AnchorNextWindow_AtFirstRequestAfterExpiry()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromSeconds(10), Timestamp);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+
+			_now = 23 * Stopwatch.Frequency;
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+
+			_now = 25 * Stopwatch.Frequency;
+			var denied = limiter.TryAcquire();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(8)));
+
+			_now = 33 * Stopwatch.Frequency;
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+		}
+
+		[Test]
+		public void Should_CollapseMultipleElapsedWindows_IntoOneReset()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromSeconds(10), Timestamp);
+
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+
+			_now = 100 * Stopwatch.Frequency;
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+
+			var denied = limiter.TryAcquire();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(10)));
+		}
+
+		[Test]
+		public void Should_AnchorFirstWindow_AtConstruction()
+		{
+			var limiter = new FixedWindowRateLimiter(1, TimeSpan.FromSeconds(10), Timestamp);
+
+			_now = 3 * Stopwatch.Frequency;
+			Assert.That(limiter.TryAcquire().IsPermitted, Is.True);
+
+			var denied = limiter.TryAcquire();
+			Assert.That(denied.IsPermitted, Is.False);
+			Assert.That(denied.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(7)));
+		}
+
+		[Test]
 		public void Should_HandleBackwardTimeJump_WithoutResettingPermits()
 		{
 			var limiter = new FixedWindowRateLimiter(3, TimeSpan.FromSeconds(5), Timestamp);
