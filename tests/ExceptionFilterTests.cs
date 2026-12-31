@@ -319,6 +319,60 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
+		public void Should_Not_Handle_When_Parameterless_IncludeError_And_ExcludeError_Are_Called_Consecutively_For_Same_Exception()
+		{
+			var filter = new ExceptionFilter();
+			filter.IncludeError<ArgumentException>();
+			filter.ExcludeError<ArgumentException>();
+
+			var canHandle = filter.GetCanHandle();
+
+			Assert.That(canHandle(new ArgumentException("Test")), Is.False);
+			Assert.That(canHandle(new Exception("Test")), Is.False);
+		}
+
+		[Test]
+		public void Should_Handle_Included_Exception_When_Parameterless_IncludeError_And_ExcludeError_Are_Called_Consecutively_For_Different_Exceptions()
+		{
+			var filter = new ExceptionFilter();
+			filter.IncludeError<ArgumentException>();
+			filter.ExcludeError<InvalidOperationException>();
+
+			var canHandle = filter.GetCanHandle();
+
+			Assert.That(canHandle(new ArgumentException("Test")), Is.True);
+			Assert.That(canHandle(new InvalidOperationException("Test")), Is.False);
+			Assert.That(canHandle(new Exception("Test")), Is.False);
+		}
+
+		[Test]
+		public void Should_Not_Handle_When_Parameterless_ExcludeError_And_IncludeError_Are_Called_Consecutively_For_Same_Exception()
+		{
+			var filter = new ExceptionFilter();
+			filter.ExcludeError<ArgumentException>();
+			filter.IncludeError<ArgumentException>();
+
+			var canHandle = filter.GetCanHandle();
+
+			Assert.That(canHandle(new ArgumentException("Test")), Is.False);
+			Assert.That(canHandle(new Exception("Test")), Is.False);
+		}
+
+		[Test]
+		public void Should_Handle_Included_Exception_When_Parameterless_ExcludeError_And_IncludeError_Are_Called_Consecutively_For_Different_Exceptions()
+		{
+			var filter = new ExceptionFilter();
+			filter.ExcludeError<InvalidOperationException>();
+			filter.IncludeError<ArgumentException>();
+
+			var canHandle = filter.GetCanHandle();
+
+			Assert.That(canHandle(new ArgumentException("Test")), Is.True);
+			Assert.That(canHandle(new InvalidOperationException("Test")), Is.False);
+			Assert.That(canHandle(new Exception("Test")), Is.False);
+		}
+
+		[Test]
 		[TestCase(false)]
 		[TestCase(true)]
 		public void Should_IncludeError_ForInnerError(bool errFilterUnsatisfied)
