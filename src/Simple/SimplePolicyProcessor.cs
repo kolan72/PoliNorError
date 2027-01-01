@@ -81,6 +81,11 @@ namespace PoliNorError
 
 		private PolicyResult Execute<TParam>(Action<TParam> action, TParam param, EmptyErrorContext emptyErrorContext, CancellationToken token = default)
 		{
+			return ExecuteWithPolicyFailureSelector(action, param, emptyErrorContext, token, null);
+		}
+
+		internal PolicyResult ExecuteWithPolicyFailureSelector<TParam>(Action<TParam> action, TParam param, EmptyErrorContext emptyErrorContext, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (action == null)
 				return new PolicyResult().WithNoDelegateException();
 
@@ -102,6 +107,11 @@ namespace PoliNorError
 			catch (AggregateException ae) when (token.IsCancellationRequested)
 			{
 				result.SetFailedAndCanceled(ae.GetCancellationException(token));
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
@@ -125,6 +135,11 @@ namespace PoliNorError
 
 		private PolicyResult Execute(Action action, EmptyErrorContext emptyErrorContext, CancellationToken token = default)
 		{
+			return ExecuteWithPolicyFailureSelector(action, emptyErrorContext, token, null);
+		}
+
+		internal PolicyResult ExecuteWithPolicyFailureSelector(Action action, EmptyErrorContext emptyErrorContext, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (action == null)
 				return new PolicyResult().WithNoDelegateException();
 
@@ -147,6 +162,11 @@ namespace PoliNorError
 			{
 				result.SetFailedAndCanceled(ae.GetCancellationException(token));
 			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
+			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
 				if (filterAccepted)
@@ -167,6 +187,22 @@ namespace PoliNorError
 			return result;
 		}
 
+		private static bool TryGetPolicyFailureReason(Func<Exception, PolicyResultFailedReason?> policyFailureSelector, Exception ex, out PolicyResultFailedReason failedReason)
+		{
+			failedReason = PolicyResultFailedReason.None;
+			if (policyFailureSelector is null)
+			{
+				return false;
+			}
+			var reason = policyFailureSelector(ex);
+			if (reason is null)
+			{
+				return false;
+			}
+			failedReason = reason.Value;
+			return true;
+		}
+
 		///<inheritdoc cref = "ISimplePolicyProcessor.Execute{T}"/>
 		public PolicyResult<T> Execute<T>(Func<T> func, CancellationToken token = default)
 		{
@@ -185,6 +221,11 @@ namespace PoliNorError
 		}
 
 		private PolicyResult<T> Execute<TParam, T>(Func<TParam, T> func, TParam param, EmptyErrorContext emptyErrorContext, CancellationToken token = default)
+		{
+			return ExecuteWithPolicyFailureSelector(func, param, emptyErrorContext, token, null);
+		}
+
+		internal PolicyResult<T> ExecuteWithPolicyFailureSelector<TParam, T>(Func<TParam, T> func, TParam param, EmptyErrorContext emptyErrorContext, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
 		{
 			if (func == null)
 				return new PolicyResult<T>().WithNoDelegateException();
@@ -208,6 +249,11 @@ namespace PoliNorError
 			{
 				result.SetFailedAndCanceled(ae.GetCancellationException(token));
 			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
+			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
 				if (filterAccepted)
@@ -230,6 +276,11 @@ namespace PoliNorError
 
 		private PolicyResult<T> Execute<T>(Func<T> func, EmptyErrorContext emptyErrorContext, CancellationToken token = default)
 		{
+			return ExecuteWithPolicyFailureSelector(func, emptyErrorContext, token, null);
+		}
+
+		internal PolicyResult<T> ExecuteWithPolicyFailureSelector<T>(Func<T> func, EmptyErrorContext emptyErrorContext, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (func == null)
 				return new PolicyResult<T>().WithNoDelegateException();
 
@@ -251,6 +302,11 @@ namespace PoliNorError
 			catch (AggregateException ae) when (ae.IsOperationCanceledWithRequestedToken(token))
 			{
 				result.SetFailedAndCanceled(ae.GetCancellationException(token));
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
@@ -301,6 +357,11 @@ namespace PoliNorError
 
 		private async Task<PolicyResult> ExecuteAsync<TParam>(Func<TParam, CancellationToken, Task> func, TParam param, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default)
 		{
+			return await ExecuteAsyncWithPolicyFailureSelector(func, param, emptyErrorContext, configureAwait, token, null).ConfigureAwait(configureAwait);
+		}
+
+		internal async Task<PolicyResult> ExecuteAsyncWithPolicyFailureSelector<TParam>(Func<TParam, CancellationToken, Task> func, TParam param, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (func == null)
 				return new PolicyResult().WithNoDelegateException();
 
@@ -322,6 +383,11 @@ namespace PoliNorError
 			catch (OperationCanceledException oe) when (token.IsCancellationRequested)
 			{
 				result.SetFailedAndCanceled(oe);
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
@@ -347,6 +413,11 @@ namespace PoliNorError
 
 		private async Task<PolicyResult> ExecuteAsync(Func<CancellationToken, Task> func, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default)
 		{
+			return await ExecuteAsyncWithPolicyFailureSelector(func, emptyErrorContext, configureAwait, token, null).ConfigureAwait(configureAwait);
+		}
+
+		internal async Task<PolicyResult> ExecuteAsyncWithPolicyFailureSelector(Func<CancellationToken, Task> func, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (func == null)
 				return new PolicyResult().WithNoDelegateException();
 
@@ -368,6 +439,11 @@ namespace PoliNorError
 			catch (OperationCanceledException oe) when (token.IsCancellationRequested)
 			{
 				result.SetFailedAndCanceled(oe);
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
@@ -420,6 +496,11 @@ namespace PoliNorError
 
 		private async Task<PolicyResult<T>> ExecuteAsync<TParam, T>(Func<TParam, CancellationToken, Task<T>> func, TParam param, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default)
 		{
+			return await ExecuteAsyncWithPolicyFailureSelector(func, param, emptyErrorContext, configureAwait, token, null).ConfigureAwait(configureAwait);
+		}
+
+		internal async Task<PolicyResult<T>> ExecuteAsyncWithPolicyFailureSelector<TParam, T>(Func<TParam, CancellationToken, Task<T>> func, TParam param, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (func == null)
 				return new PolicyResult<T>().WithNoDelegateException();
 
@@ -442,6 +523,11 @@ namespace PoliNorError
 			catch (OperationCanceledException oe) when (token.IsCancellationRequested)
 			{
 				result.SetFailedAndCanceled(oe);
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{
@@ -467,6 +553,11 @@ namespace PoliNorError
 
 		private async Task<PolicyResult<T>> ExecuteAsync<T>(Func<CancellationToken, Task<T>> func, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default)
 		{
+			return await ExecuteAsyncWithPolicyFailureSelector(func, emptyErrorContext, configureAwait, token, null).ConfigureAwait(configureAwait);
+		}
+
+		internal async Task<PolicyResult<T>> ExecuteAsyncWithPolicyFailureSelector<T>(Func<CancellationToken, Task<T>> func, EmptyErrorContext emptyErrorContext, bool configureAwait = false, CancellationToken token = default, Func<Exception, PolicyResultFailedReason?> policyFailureSelector = null)
+		{
 			if (func == null)
 				return new PolicyResult<T>().WithNoDelegateException();
 
@@ -489,6 +580,11 @@ namespace PoliNorError
 			catch (OperationCanceledException oe) when(token.IsCancellationRequested)
 			{
 				result.SetFailedAndCanceled(oe);
+			}
+			catch (Exception ex) when (TryGetPolicyFailureReason(policyFailureSelector, ex, out var policyFailureReason))
+			{
+				result.AddError(ex);
+				result.SetFailedInner(policyFailureReason);
 			}
 			catch (Exception ex) when (!ShouldPropagateFilterUnsatisfied(ErrorFilter.GetCanHandle(), ex, _rethrowIfErrorFilterUnsatisfied, result, out bool filterAccepted))
 			{

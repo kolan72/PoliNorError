@@ -238,6 +238,8 @@
     <Compile Include="CircuitBreakerPolicyChainStopTests.cs" />
     <Compile Include="CircuitBreakerPolicyWrapExtensionsTests.cs" />
     <Compile Include="CircuitBreakerPipelineTests.cs" />
+    <Compile Include="TimeoutPolicyTests.cs" />
+    <Compile Include="TimeoutPolicyCompositionTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />

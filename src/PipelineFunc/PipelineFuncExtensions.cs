@@ -44,7 +44,7 @@ namespace PoliNorError
 		/// <typeparam name="TIn">The input type accepted by the function.</typeparam>
 		/// <typeparam name="TOut">The output type returned by the function.</typeparam>
 		/// <param name="func">The synchronous function to be executed under the policy.</param>
-		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, <see cref="SimplePolicy"/>, <see cref="RateLimitPolicy"/>, or <see cref="CircuitBreakerPolicy"/>) that governs execution of <paramref name="func"/>.</param>
+		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, <see cref="SimplePolicy"/>, <see cref="RateLimitPolicy"/>, <see cref="CircuitBreakerPolicy"/>, or <see cref="TimeoutPolicy"/>) that governs execution of <paramref name="func"/>.</param>
 		/// <returns>
 		/// A <c>Func&lt;TIn, CancellationToken, PipelineResult&lt;TOut&gt;&gt;</c> that executes <paramref name="func"/>
 		/// through <paramref name="policy"/> and returns a <see cref="PipelineResult{TOut}"/> representing
@@ -82,9 +82,13 @@ namespace PoliNorError
 					handler = (t, ct) => cbp.Handle(func, t, ct);
 					isSimplePolicy = false;
 					break;
+				case TimeoutPolicy tp:
+					handler = (t, ct) => tp.Handle(func, t, ct);
+					isSimplePolicy = false;
+					break;
 				default:
 					var notSupportedError = new NotSupportedException(
-						$"Pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)}, {nameof(SimplePolicy)}, {nameof(RateLimitPolicy)} and {nameof(CircuitBreakerPolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
+						$"Pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)}, {nameof(SimplePolicy)}, {nameof(RateLimitPolicy)}, {nameof(CircuitBreakerPolicy)} and {nameof(TimeoutPolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
 					return (_, __) => PipelineResult<TOut>.Failure(new PolicyResult().SetFailedWithError(notSupportedError, PolicyResultFailedReason.UnsupportedPolicy));
 			}
 
@@ -130,7 +134,7 @@ namespace PoliNorError
 		/// <typeparam name="TIn">The input type accepted by the function.</typeparam>
 		/// <typeparam name="TOut">The output type returned by the function.</typeparam>
 		/// <param name="func">The asynchronous function to be executed under the policy.</param>
-		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, <see cref="SimplePolicy"/>, <see cref="RateLimitPolicy"/>, or <see cref="CircuitBreakerPolicy"/>) that governs execution of <paramref name="func"/>.</param>
+		/// <param name="policy">The resilience policy (<see cref="RetryPolicy"/>, <see cref="FallbackPolicy"/>, <see cref="SimplePolicy"/>, <see cref="RateLimitPolicy"/>, <see cref="CircuitBreakerPolicy"/>, or <see cref="TimeoutPolicy"/>) that governs execution of <paramref name="func"/>.</param>
 		/// <returns>
 		/// A <c>Func&lt;TIn, CancellationToken, Task&lt;PipelineResult&lt;TOut&gt;&gt;&gt;</c> that asynchronously executes <paramref name="func"/>
 		/// through <paramref name="policy"/> and returns a <see cref="PipelineResult{TOut}"/> representing
@@ -168,9 +172,13 @@ namespace PoliNorError
 					handler = (t, ct) => cbp.HandleAsync(func, t, configureAwait: false, ct);
 					isSimplePolicy = false;
 					break;
+				case TimeoutPolicy tp:
+					handler = (t, ct) => tp.HandleAsync(func, t, configureAwait: false, ct);
+					isSimplePolicy = false;
+					break;
 				default:
 					var notSupportedError = new NotSupportedException(
-						$"Async pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)}, {nameof(SimplePolicy)}, {nameof(RateLimitPolicy)} and {nameof(CircuitBreakerPolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
+						$"Async pipelines support only {nameof(RetryPolicy)}, {nameof(FallbackPolicy)}, {nameof(SimplePolicy)}, {nameof(RateLimitPolicy)}, {nameof(CircuitBreakerPolicy)} and {nameof(TimeoutPolicy)}. Got: {policy?.GetType().Name ?? "null"}.");
 					return (_, __) => Task.FromResult(PipelineResult<TOut>.Failure(new PolicyResult().SetFailedWithError(notSupportedError, PolicyResultFailedReason.UnsupportedPolicy)));
 			}
 

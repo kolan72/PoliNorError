@@ -130,7 +130,7 @@ namespace PoliNorError
 		/// </summary>
 		public Exception UnprocessedError
 		{
-			get { return _unprocessedError ?? ((IsFailed && (FailedReason == PolicyResultFailedReason.DelegateIsNull || FailedReason == PolicyResultFailedReason.PolicyProcessorFailed || FailedReason == PolicyResultFailedReason.UnhandledError || FailedReason == PolicyResultFailedReason.ExecutionDenied))
+			get { return _unprocessedError ?? ((IsFailed && (FailedReason == PolicyResultFailedReason.DelegateIsNull || FailedReason == PolicyResultFailedReason.PolicyProcessorFailed || FailedReason == PolicyResultFailedReason.UnhandledError || FailedReason == PolicyResultFailedReason.ExecutionDenied || FailedReason == PolicyResultFailedReason.Timeout))
 														? LastError
 														: null); }
 			internal set { _unprocessedError = value; }
@@ -478,7 +478,15 @@ namespace PoliNorError
 		/// In sequential policy chains a result with this reason stops the chain:
 		/// remaining policies are not executed.
 		/// </summary>
-		ExecutionDenied
+		ExecutionDenied,
+		/// <summary>
+		/// The delegate did not complete before the timeout configured on the policy expired.
+		/// The <see cref="TimeoutRejectedException"/> recorded for the failure is available via
+		/// <see cref="PolicyResult.UnprocessedError"/> and <see cref="PolicyResult.LastError"/>.
+		/// Unlike <see cref="ExecutionDenied"/>, a timeout is an ordinary failure and does not stop
+		/// sequential policy chains.
+		/// </summary>
+		Timeout
 	}
 
 	internal class PolicyStatus
