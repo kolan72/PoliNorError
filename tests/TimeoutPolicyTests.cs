@@ -1,6 +1,8 @@
 using NUnit.Framework;
 using System;
+using System.Diagnostics;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -40,6 +42,51 @@ namespace PoliNorError.Tests
 			Assert.That(result.Errors.Single(), Is.TypeOf<TimeoutRejectedException>());
 			Assert.That(((TimeoutRejectedException)result.LastError).Timeout, Is.EqualTo(expectedTimeout));
 			AssertNoInnerMarker(result);
+		}
+
+		private static void AssertNoInnerMarkerInExceptionGraph(Exception ex)
+		{
+			if (ex is null)
+			{
+				return;
+			}
+			Assert.That(ex, Is.Not.InstanceOf<TimeoutRejectedExceptionInner>());
+			if (ex is AggregateException ae)
+			{
+				foreach (var inner in ae.InnerExceptions)
+				{
+					AssertNoInnerMarkerInExceptionGraph(inner);
+				}
+			}
+			AssertNoInnerMarkerInExceptionGraph(ex.InnerException);
+		}
+
+		private static void AssertNoInnerMarkerAnywhere(PolicyResult result)
+		{
+			AssertNoInnerMarker(result);
+			foreach (var error in result.Errors)
+			{
+				AssertNoInnerMarkerInExceptionGraph(error);
+			}
+			foreach (var catchBlockError in result.CatchBlockErrors)
+			{
+				AssertNoInnerMarkerInExceptionGraph(catchBlockError);
+				AssertNoInnerMarkerInExceptionGraph(catchBlockError.ProcessingException);
+			}
+			AssertNoInnerMarkerInExceptionGraph(result.LastError);
+			AssertNoInnerMarkerInExceptionGraph(result.UnprocessedError);
+			AssertNoInnerMarkerInExceptionGraph(result.CriticalError);
+		}
+
+		private sealed class FilterRecorder
+		{
+			public int Calls { get; private set; }
+
+			public bool Predicate(Exception ex)
+			{
+				Calls++;
+				throw new InvalidOperationException("filter predicate boom");
+			}
 		}
 
 		[TestCase(false)]
@@ -483,6 +530,402 @@ namespace PoliNorError.Tests
 			{
 				TaskScheduler.UnobservedTaskException -= handler;
 			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Should_Report_Caller_Cancellation_Over_Timeout_On_Sync_Path(bool generic)
+		{
+			var started = new ManualResetEventSlim(false);
+			using (var cts = new CancellationTokenSource())
+			{
+				var policy = new TimeoutPolicy(TimeSpan.FromSeconds(5));
+				var cancellationTask = Task.Run(() =>
+				{
+					if (started.Wait(TimeSpan.FromSeconds(5)))
+					{
+						cts.Cancel();
+					}
+				});
+
+				PolicyResult result;
+				if (generic)
+				{
+					result = policy.Handle(() =>
+					{
+						started.Set();
+						Thread.Sleep(300);
+						return 42;
+					}, cts.Token);
+				}
+				else
+				{
+					result = policy.Handle(() =>
+					{
+						started.Set();
+						Thread.Sleep(300);
+					}, cts.Token);
+				}
+
+				Assert.That(cancellationTask.Wait(TimeSpan.FromSeconds(5)), Is.True);
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.IsTimeoutRejected(), Is.False);
+				Assert.That(result.FailedReason, Is.Not.EqualTo(PolicyResultFailedReason.Timeout));
+				Assert.That(result.Errors.OfType<TimeoutRejectedException>(), Is.Empty);
+				AssertNoInnerMarkerAnywhere(result);
+			}
+		}
+
+		[Test]
+		public async Task Should_Timeout_When_Async_Delegate_Blocks_Synchronously_Past_Deadline()
+		{
+			var policy = new TimeoutPolicy(ShortTimeout);
+
+			var result = await policy.HandleAsync(_ =>
+			{
+				Thread.Sleep(300);
+				return Task.CompletedTask;
+			});
+
+			AssertTimeoutResultShape(result, ShortTimeout);
+			AssertNoInnerMarkerAnywhere(result);
+		}
+
+		[Test]
+		public async Task Should_Timeout_When_Async_Generic_Delegate_Blocks_Synchronously_Then_Returns_Incomplete_Task()
+		{
+			var policy = new TimeoutPolicy(ShortTimeout);
+
+			var result = await policy.HandleAsync<int>(_ =>
+			{
+				Thread.Sleep(300);
+				return Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_task => 42);
+			});
+
+			AssertTimeoutResultShape(result, ShortTimeout);
+			Assert.That(result.Result, Is.EqualTo(default(int)));
+			AssertNoInnerMarkerAnywhere(result);
+		}
+
+		[Test]
+		public async Task Should_Return_Timeout_When_Deadline_Cancellation_Callback_Throws()
+		{
+			UnobservedTaskExceptionEventArgs unobservedArgs = null;
+			EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) => unobservedArgs = e;
+			TaskScheduler.UnobservedTaskException += handler;
+			try
+			{
+				var policy = new TimeoutPolicy(ShortTimeout);
+
+				var result = await policy.HandleAsync(async ct =>
+				{
+					ct.Register(() => throw new InvalidOperationException("callback boom"));
+					await Task.Delay(System.Threading.Timeout.Infinite, ct);
+				});
+
+				AssertTimeoutResultShape(result, ShortTimeout);
+				Assert.That(result.CatchBlockErrors, Is.Empty);
+				Assert.That(result.CriticalError, Is.Null);
+				AssertNoInnerMarkerAnywhere(result);
+
+				Thread.Sleep(100);
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				GC.Collect();
+				Assert.That(unobservedArgs, Is.Null);
+			}
+			finally
+			{
+				TaskScheduler.UnobservedTaskException -= handler;
+			}
+		}
+
+		[TestCase(false, true)]
+		[TestCase(true, true)]
+		[TestCase(false, false)]
+		[TestCase(true, false)]
+		public async Task Should_Hard_Exclude_Internal_Marker_Before_User_Filter_Predicates(bool useExclude, bool useExpressionFilter)
+		{
+			var recorder = new FilterRecorder();
+			var policy = new TimeoutPolicy(ShortTimeout);
+			if (useExpressionFilter)
+			{
+				Expression<Func<Exception, bool>> expression = ex => recorder.Predicate(ex);
+				if (useExclude)
+				{
+					policy.ExcludeError(expression);
+				}
+				else
+				{
+					policy.IncludeError(expression);
+				}
+			}
+			else
+			{
+				if (useExclude)
+				{
+					policy.ExcludeError<Exception>(ex => recorder.Predicate(ex));
+				}
+				else
+				{
+					policy.IncludeError<Exception>(ex => recorder.Predicate(ex));
+				}
+			}
+
+			var result = await policy.HandleAsync(_ => Task.Delay(TimeSpan.FromSeconds(5)));
+
+			AssertTimeoutResultShape(result, ShortTimeout);
+			Assert.That(recorder.Calls, Is.Zero);
+			Assert.That(result.CatchBlockErrors, Is.Empty);
+			Assert.That(result.CriticalError, Is.Null);
+			AssertNoInnerMarkerAnywhere(result);
+		}
+
+		[Test]
+		public void Should_Ceiling_SubMillisecond_And_Fractional_Timeouts_To_Wait_Milliseconds()
+		{
+			Assert.That(TimeoutPolicy.ToWaitMilliseconds(TimeSpan.FromTicks(1)), Is.EqualTo(1));
+			Assert.That(TimeoutPolicy.ToWaitMilliseconds(TimeSpan.FromMilliseconds(1)), Is.EqualTo(1));
+			Assert.That(TimeoutPolicy.ToWaitMilliseconds(TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond + 1)), Is.EqualTo(2));
+			Assert.That(TimeoutPolicy.ToWaitMilliseconds(TimeSpan.FromMilliseconds(int.MaxValue)), Is.EqualTo(int.MaxValue));
+		}
+
+		[Test]
+		public async Task Should_Treat_OperationCanceledException_With_Own_Token_As_Ordinary_Delegate_Exception()
+		{
+			var policy = new TimeoutPolicy(ShortTimeout);
+			using (var ownCts = new CancellationTokenSource())
+			{
+				var delegateCompletion = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+				var result = await policy.HandleAsync(ct =>
+				{
+					ct.Register(() => delegateCompletion.TrySetException(
+						new OperationCanceledException("own token", ownCts.Token)));
+					return delegateCompletion.Task;
+				});
+
+				Assert.That(result.IsTimeoutRejected(), Is.False);
+				Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+				Assert.That(result.Errors.Single(), Is.TypeOf<OperationCanceledException>());
+				AssertNoInnerMarkerAnywhere(result);
+			}
+		}
+
+		[Test]
+		public void Should_Preserve_All_Inner_Exceptions_When_Sync_Delegate_Throws_AggregateException()
+		{
+			var policy = new TimeoutPolicy(GenerousTimeout);
+
+			var result = policy.Handle(() =>
+				throw new AggregateException(new InvalidOperationException("one"), new ArgumentException("two")));
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			var aggregate = result.Errors.Single() as AggregateException;
+			Assert.That(aggregate, Is.Not.Null);
+			Assert.That(aggregate.InnerExceptions.Count, Is.EqualTo(2));
+			Assert.That(aggregate.InnerExceptions.OfType<InvalidOperationException>().Count(), Is.EqualTo(1));
+			Assert.That(aggregate.InnerExceptions.OfType<ArgumentException>().Count(), Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Classify_Cancellation_When_Sync_Delegate_Throws_AggregateException_With_Caller_Canceled_Token()
+		{
+			using (var cts = new CancellationTokenSource())
+			{
+				var policy = new TimeoutPolicy(GenerousTimeout);
+
+				var result = policy.Handle(() =>
+				{
+					cts.Cancel();
+					throw new AggregateException(new OperationCanceledException(cts.Token));
+				}, cts.Token);
+
+				Assert.That(result.IsCanceled, Is.True);
+				Assert.That(result.IsTimeoutRejected(), Is.False);
+				Assert.That(result.FailedReason, Is.Not.EqualTo(PolicyResultFailedReason.Timeout));
+			}
+		}
+
+		[Test]
+		public async Task Should_Not_Leave_Unobserved_Exceptions_Across_Disposal_Paths()
+		{
+			UnobservedTaskExceptionEventArgs unobservedArgs = null;
+			EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) => unobservedArgs = e;
+			TaskScheduler.UnobservedTaskException += handler;
+			try
+			{
+				var generous = new TimeoutPolicy(GenerousTimeout);
+				var success = await generous.HandleAsync(_ => Task.FromResult(42));
+				Assert.That(success.IsSuccess, Is.True);
+
+				var faulted = await generous.HandleAsync<int>(_ =>
+				{
+					throw new InvalidOperationException("boom");
+				});
+				Assert.That(faulted.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+
+				using (var cts = new CancellationTokenSource())
+				{
+					cts.CancelAfter(20);
+					var canceled = await generous.HandleAsync(async ct =>
+						await Task.Delay(System.Threading.Timeout.Infinite, ct), token: cts.Token);
+					Assert.That(canceled.IsCanceled, Is.True);
+				}
+
+				var shortPolicy = new TimeoutPolicy(ShortTimeout);
+				var timeout = await shortPolicy.HandleAsync(async _ =>
+				{
+					await Task.Delay(150);
+					throw new InvalidOperationException("late fault");
+				});
+				Assert.That(timeout.IsTimeoutRejected(), Is.True);
+
+				await Task.Delay(300);
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				GC.Collect();
+				Assert.That(unobservedArgs, Is.Null);
+			}
+			finally
+			{
+				TaskScheduler.UnobservedTaskException -= handler;
+			}
+		}
+
+		[Test]
+		public async Task Should_Isolate_State_Across_Concurrent_Async_Handles()
+		{
+			var policy = new TimeoutPolicy(TimeSpan.FromMilliseconds(100));
+			var tasks = Enumerable.Range(0, 20).Select(i =>
+			{
+				if (i % 2 == 0)
+				{
+					return policy.HandleAsync<int>(_ => Task.FromResult(i));
+				}
+				return policy.HandleAsync<int>(async ct =>
+				{
+					await Task.Delay(500);
+					return i;
+				});
+			}).ToArray();
+
+			var results = await Task.WhenAll(tasks);
+			for (int i = 0; i < results.Length; i++)
+			{
+				if (i % 2 == 0)
+				{
+					Assert.That(results[i].IsSuccess, Is.True, $"index {i}");
+					Assert.That(results[i].Result, Is.EqualTo(i));
+					Assert.That(results[i].IsTimeoutRejected(), Is.False);
+				}
+				else
+				{
+					Assert.That(results[i].IsTimeoutRejected(), Is.True, $"index {i}");
+					Assert.That(results[i].Result, Is.EqualTo(default(int)));
+					AssertNoInnerMarkerAnywhere(results[i]);
+				}
+			}
+		}
+
+		[Test]
+		public async Task Should_Isolate_State_Across_Concurrent_Sync_Handles()
+		{
+			ThreadPool.GetMinThreads(out int minWorkerThreads, out int minCompletionPortThreads);
+			ThreadPool.SetMinThreads(Math.Max(minWorkerThreads, 32), minCompletionPortThreads);
+			try
+			{
+				var policy = new TimeoutPolicy(TimeSpan.FromMilliseconds(100));
+				var tasks = Enumerable.Range(0, 10).Select(i => Task.Run(() => i % 2 == 0
+					? policy.Handle<int>(() => i)
+					: policy.Handle<int>(() =>
+					{
+						Thread.Sleep(400);
+						return i;
+					}))).ToArray();
+
+				var results = await Task.WhenAll(tasks);
+				for (int i = 0; i < results.Length; i++)
+				{
+					if (i % 2 == 0)
+					{
+						Assert.That(results[i].IsSuccess, Is.True, $"index {i}");
+						Assert.That(results[i].Result, Is.EqualTo(i));
+						Assert.That(results[i].IsTimeoutRejected(), Is.False);
+					}
+					else
+					{
+						Assert.That(results[i].IsTimeoutRejected(), Is.True, $"index {i}");
+						Assert.That(results[i].Result, Is.EqualTo(default(int)));
+						AssertNoInnerMarkerAnywhere(results[i]);
+					}
+				}
+			}
+			finally
+			{
+				ThreadPool.SetMinThreads(minWorkerThreads, minCompletionPortThreads);
+			}
+		}
+
+		[Test]
+		public async Task Should_Start_One_Deadline_At_Handling_Start_For_Token_Honoring_And_Ignoring_Delegates()
+		{
+			var timeout = TimeSpan.FromMilliseconds(150);
+			var policy = new TimeoutPolicy(timeout);
+
+			var honoredCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var honoredWatch = Stopwatch.StartNew();
+			var honoredResult = await policy.HandleAsync(async ct =>
+			{
+				using (ct.Register(() => honoredCanceled.TrySetResult(true)))
+				{
+					await Task.Delay(System.Threading.Timeout.Infinite, ct);
+				}
+			});
+			honoredWatch.Stop();
+
+			Assert.That(honoredResult.IsTimeoutRejected(), Is.True);
+			Assert.That(honoredCanceled.Task.Wait(TimeSpan.FromSeconds(2)), Is.True);
+			Assert.That(honoredWatch.Elapsed, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(100)));
+			Assert.That(honoredWatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
+
+			var ignoringWatch = Stopwatch.StartNew();
+			var ignoringResult = await policy.HandleAsync(_ => Task.Delay(TimeSpan.FromSeconds(5)));
+			ignoringWatch.Stop();
+
+			Assert.That(ignoringResult.IsTimeoutRejected(), Is.True);
+			Assert.That(ignoringWatch.Elapsed, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(100)));
+			Assert.That(ignoringWatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
+		}
+
+		[Test]
+		public async Task Should_Return_Failed_Result_When_Async_Delegate_Returns_Null_Task()
+		{
+			var policy = new TimeoutPolicy(GenerousTimeout);
+
+			var result = await policy.HandleAsync(_ => null);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.Errors.Single(), Is.TypeOf<InvalidOperationException>());
+			Assert.That(result.Errors.Single().Message, Does.Contain("null task"));
+		}
+
+		[Test]
+		public async Task Should_Return_Failed_Result_When_Generic_Async_Delegate_Returns_Null_Task()
+		{
+			var policy = new TimeoutPolicy(GenerousTimeout);
+
+			var result = await policy.HandleAsync<int>(_ => null);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.Result, Is.EqualTo(default(int)));
+			Assert.That(result.Errors.Single(), Is.TypeOf<InvalidOperationException>());
+			Assert.That(result.Errors.Single().Message, Does.Contain("null task"));
 		}
 	}
 }

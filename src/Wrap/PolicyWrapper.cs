@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,13 +14,13 @@ namespace PoliNorError
 
 		private protected PolicyWrapper(Func<CancellationToken, Task> func, CancellationToken token, bool configureAwait) : base(token, configureAwait)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(!_configureAwait);
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(true);
 			_func = func;
 		}
 
 		private protected PolicyWrapper(Action action, CancellationToken token) : base(token)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>();
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(true);
 			_action = action;
 		}
 
@@ -27,6 +28,6 @@ namespace PoliNorError
 
 		internal abstract void Handle();
 
-		internal IEnumerable<PolicyDelegateResult> PolicyDelegateResults => _policyHandledResults;
+		internal IEnumerable<PolicyDelegateResult> PolicyDelegateResults => _policyHandledResults.ToList();
 	}
 }

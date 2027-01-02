@@ -237,11 +237,11 @@ namespace PoliNorError
 
 		// Swaps a recorded error in place (used by TimeoutPolicy to replace its internal
 		// marker exception with the public TimeoutRejectedException before the result is exposed).
-		internal void ReplaceError(Exception oldError, Exception newError)
+		internal bool ReplaceError(Exception oldError, Exception newError)
 		{
 			if (!_errors.Replace(oldError, newError))
 			{
-				return;
+				return false;
 			}
 			if (ReferenceEquals(_lastError, oldError))
 			{
@@ -251,6 +251,21 @@ namespace PoliNorError
 			{
 				_unprocessedError = newError;
 			}
+			return true;
+		}
+
+		internal void SetTimeoutFailed(Exception timeoutException, Exception markerToReplace)
+		{
+			if (markerToReplace is null || !ReplaceError(markerToReplace, timeoutException))
+			{
+				AddError(timeoutException);
+			}
+			ErrorFilterUnsatisfied = false;
+			IsCanceled = false;
+			PolicyCanceledError = null;
+			NoError = false;
+			IsFailed = true;
+			FailedReason = PolicyResultFailedReason.Timeout;
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]

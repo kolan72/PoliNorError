@@ -12,6 +12,8 @@ namespace PoliNorError
 
 		internal List<Expression<Func<Exception, bool>>> ExcludedErrorFilters { get; } = new List<Expression<Func<Exception, bool>>>();
 
+		internal List<Expression<Func<Exception, bool>>> HardExcludedErrorFilters { get; } = new List<Expression<Func<Exception, bool>>>();
+
 		internal void IncludeFilter(Expression<Func<Exception, bool>> handledErrorFilter)
 		{
 			IncludedErrorFilters.Add(handledErrorFilter);
@@ -20,6 +22,11 @@ namespace PoliNorError
 		internal void ExcludeFilter(Expression<Func<Exception, bool>> handledErrorFilter)
 		{
 			ExcludedErrorFilters.Add(handledErrorFilter);
+		}
+
+		internal void AddHardExcludedErrorFilter(Expression<Func<Exception, bool>> handledErrorFilter)
+		{
+			HardExcludedErrorFilters.Add(handledErrorFilter);
 		}
 
 		internal void AppendFilter(ExceptionFilterSet exceptionFilter)
@@ -32,6 +39,10 @@ namespace PoliNorError
 			{
 				ExcludedErrorFilters.Add(filter);
 			}
+			foreach (var filter in exceptionFilter.HardExcludedErrorFilters)
+			{
+				HardExcludedErrorFilters.Add(filter);
+			}
 		}
 
 		internal Func<Exception, bool> CompilePredicate()
@@ -41,18 +52,29 @@ namespace PoliNorError
 
 			var resMode = includeMode | excludeMode;
 
+			Expression<Func<Exception, bool>> predicateExpression;
 			if ((resMode & ErrorFilterModes.Include) != 0)
 			{
-				return (resMode & ErrorFilterModes.Exclude) != 0 ? includeExpression.And(excludeExpression).Compile() : includeExpression.Compile();
+				predicateExpression = (resMode & ErrorFilterModes.Exclude) != 0 ? includeExpression.And(excludeExpression) : includeExpression;
 			}
 			else if ((resMode & ErrorFilterModes.Exclude) != 0)
 			{
-				return excludeExpression.Compile();
+				predicateExpression = excludeExpression;
 			}
 			else
 			{
-				return _defaultFilter;
+				predicateExpression = null;
 			}
+
+			if (HardExcludedErrorFilters.Count > 0)
+			{
+				// Hard exclusions are evaluated first (left side of AndAlso), so a matching
+				// exception never triggers user include/exclude predicates.
+				var hardExcludedExpression = HardExcludedErrorFilters.GetOrCombined().Not();
+				predicateExpression = predicateExpression is null ? hardExcludedExpression : hardExcludedExpression.And(predicateExpression);
+			}
+
+			return predicateExpression?.Compile() ?? _defaultFilter;
 		}
 
 		private (ErrorFilterModes mode, Expression<Func<Exception, bool>> expression) GetIncludedErrorFilterPredicateTuple()

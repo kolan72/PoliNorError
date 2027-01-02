@@ -213,6 +213,36 @@ namespace PoliNorError.Tests
 			Assert.That(result.WrappedPolicyResults.Count(), Is.EqualTo(1));
 		}
 
+		[Test]
+		public async Task Should_Snapshot_WrappedPolicyResults_When_Outer_Timeout_Abandons_Inner_Policy()
+		{
+			var innerFinished = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var inner = new SimplePolicy();
+			var outer = inner.Then(new TimeoutPolicy(ShortTimeout));
+
+			var result = await outer.HandleAsync(async _ =>
+			{
+				await Task.Delay(300);
+				innerFinished.TrySetResult(null);
+			});
+
+			Assert.That(result.IsTimeoutRejected(), Is.True);
+			var snapshot = result.WrappedPolicyResults.ToList();
+			var countAtReturn = snapshot.Count;
+
+			Assert.That(innerFinished.Task.Wait(TimeSpan.FromSeconds(5)), Is.True);
+			await Task.Delay(200);
+
+			Assert.That(result.WrappedPolicyResults.ToList().Count, Is.EqualTo(countAtReturn));
+			Assert.DoesNotThrow(() =>
+			{
+				foreach (var wrapped in result.WrappedPolicyResults)
+				{
+					_ = wrapped;
+				}
+			});
+		}
+
 		private static TimeSpan GenerousTimeout() => TimeSpan.FromSeconds(10);
 	}
 }

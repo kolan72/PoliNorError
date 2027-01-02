@@ -24,10 +24,10 @@ namespace PoliNorError
 	/// </para>
 	/// <para>
 	/// Error filters and error processors apply only to exceptions thrown by the <b>delegate</b>.
-	/// The policy's own deadline bypasses them (the internal marker it races is excluded from the
-	/// filter by construction and replaced before the result is exposed), exactly like the
-	/// rejections of <see cref="RateLimitPolicy"/> and <see cref="CircuitBreakerPolicy"/> bypass them.
-	/// A <see cref="TimeoutRejectedException"/> thrown by the delegate itself - or rethrown from a
+	/// The policy's own deadline bypasses them: the internal marker it races is hard-excluded
+	/// before any user filter predicate is evaluated and is replaced before the result is exposed,
+	/// exactly like the rejections of <see cref="RateLimitPolicy"/> and <see cref="CircuitBreakerPolicy"/>
+	/// bypass them. A <see cref="TimeoutRejectedException"/> thrown by the delegate itself - or rethrown from a
 	/// nested <see cref="TimeoutPolicy"/> whose own deadline fired - is an ordinary exception:
 	/// it is filtered, processed and reported as <see cref="PolicyResultFailedReason.PolicyProcessorFailed"/>,
 	/// never as <see cref="PolicyResultFailedReason.Timeout"/>.
@@ -48,12 +48,23 @@ namespace PoliNorError
 	/// deadline as well.
 	/// </para>
 	/// <para>
-	/// Threading: the async overloads race the delegate against a timer and abandon it on expiry
-	/// (its eventual outcome is observed, never surfaced as an unobserved task exception).
+	/// Threading: the deadline starts when handling starts (when the per-call timeout state is
+	/// created), so it includes the delegate's synchronous prefix. The asynchronous overloads run the
+	/// delegate on the caller's context and race it against the deadline timer, abandoning it on
+	/// expiry (its eventual outcome is observed, never surfaced as an unobserved task exception).
+	/// Synchronously blocking code cannot be preempted without offloading: if the delegate blocks
+	/// past the deadline, the call returns once that code yields or returns and then reports a
+	/// timeout instead of accepting the result. The linked token passed to the delegate is valid
+	/// only while the delegate is running; fire-and-forget child work registering on it after the
+	/// delegate returns is not supported. Abandoned work that never completes retains its
+	/// token/state until completion.
+	/// </para>
+	/// <para>
 	/// The <b>sync</b> overloads enforce the deadline by offloading the delegate to the thread pool
-	/// (<c>Task.Run</c> + <c>Wait(timeout)</c>): the delegate may keep running with its side effects
-	/// after <c>Handle</c> returns, and its thread/synchronization-context semantics differ from a
-	/// direct call. Delegate exceptions raised after the deadline was already reported are swallowed.
+	/// (<c>Task.Run</c> + <c>Wait(remaining)</c>): the delegate moves to the thread pool and changes
+	/// synchronization-context/thread-affinity semantics, it may keep running with its side effects
+	/// after <c>Handle</c> returns, and its late exceptions are swallowed (never surfacing as
+	/// unobserved task exceptions).
 	/// </para>
 	/// </remarks>
 	public sealed partial class TimeoutPolicy : Policy, IPolicyBase, IWithErrorFilter<TimeoutPolicy>, IWithInnerErrorFilter<TimeoutPolicy>
@@ -102,9 +113,10 @@ namespace PoliNorError
 		private static SimplePolicyProcessor CreateProcessor(IBulkErrorProcessor processor)
 		{
 			var simpleProcessor = SimplePolicyProcessor.CreateFailingOnError(processor);
-			// The internal marker created by this policy's own deadline race is recorded but never
-			// processed; finalization replaces it with the public TimeoutRejectedException.
-			simpleProcessor.ErrorFilter.AddExcludedErrorFilter<TimeoutRejectedExceptionInner>();
+			// The internal marker created by this policy's own deadline race is hard-excluded
+			// before any user filter predicate runs, so it is recorded but never processed;
+			// finalization replaces it with the public TimeoutRejectedException.
+			simpleProcessor.ErrorFilter.AddHardExcludedErrorFilter<TimeoutRejectedExceptionInner>();
 			return simpleProcessor;
 		}
 
@@ -141,14 +153,21 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var (Act, Wrapper) = WrapDelegateIfNeed(action, state.LinkedToken);
-			var result = _simpleProcessor.Execute(() => RunSync(Act, state), token)
-						  .SetWrappedPolicyResults(Wrapper, PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult result;
+			try
 			{
-				state.Dispose();
+				var (Act, Wrapper) = WrapDelegateIfNeed(action, state.LinkedToken);
+				result = _simpleProcessor.Execute(() => RunSync(Act, state), token)
+							  .SetWrappedPolicyResults(Wrapper, PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return HandlePolicyResult(result, token);
 		}
@@ -175,14 +194,21 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken);
-			var result = _simpleProcessor.Execute(() => RunSync(Fn, state), token)
-						  .SetWrappedPolicyResults(Wrapper, PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult<T> result;
+			try
 			{
-				state.Dispose();
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken);
+				result = _simpleProcessor.Execute(() => RunSync(Fn, state), token)
+							  .SetWrappedPolicyResults(Wrapper, PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return HandlePolicyResult(result, token);
 		}
@@ -220,13 +246,20 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var result = _simpleProcessor.Execute<TParam>(p => RunSync(() => action(p), state), param, token)
-						  .SetPolicyName(PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult result;
+			try
 			{
-				state.Dispose();
+				result = _simpleProcessor.Execute<TParam>(p => RunSync(() => action(p), state), param, token)
+							  .SetPolicyName(PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return HandlePolicyResult(result, token);
 		}
@@ -265,13 +298,20 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var result = _simpleProcessor.Execute<TParam, T>(p => RunSync(() => func(p), state), param, token)
-						  .SetPolicyName(PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult<T> result;
+			try
 			{
-				state.Dispose();
+				result = _simpleProcessor.Execute<TParam, T>(p => RunSync(() => func(p), state), param, token)
+							  .SetPolicyName(PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return HandlePolicyResult(result, token);
 		}
@@ -298,14 +338,21 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
-			var result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
-							.SetWrappedPolicyResults(Wrapper, PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult result;
+			try
 			{
-				state.Dispose();
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
+				result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
+								.SetWrappedPolicyResults(Wrapper, PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
@@ -333,14 +380,21 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
-			var result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
-							.SetWrappedPolicyResults(Wrapper, PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult<T> result;
+			try
 			{
-				state.Dispose();
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
+				result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
+								.SetWrappedPolicyResults(Wrapper, PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
@@ -397,13 +451,20 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var result = (await _simpleProcessor.ExecuteAsync<TParam>((p, _) => RunAsync(ct => func(p, ct), state, configureAwait), param, configureAwait, token).ConfigureAwait(configureAwait))
-							.SetPolicyName(PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult result;
+			try
 			{
-				state.Dispose();
+				result = (await _simpleProcessor.ExecuteAsync<TParam>((p, _) => RunAsync(ct => func(p, ct), state, configureAwait), param, configureAwait, token).ConfigureAwait(configureAwait))
+								.SetPolicyName(PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
@@ -462,20 +523,27 @@ namespace PoliNorError
 			}
 
 			var state = new TimeoutState(token, Timeout);
-			var result = (await _simpleProcessor.ExecuteAsync<TParam, T>((p, _) => RunAsync(ct => func(p, ct), state, configureAwait), param, configureAwait, token).ConfigureAwait(configureAwait))
-							.SetPolicyName(PolicyName);
-
-			FinalizeTimeoutResult(result, state);
-			if (!state.Abandoned)
+			PolicyResult<T> result;
+			try
 			{
-				state.Dispose();
+				result = (await _simpleProcessor.ExecuteAsync<TParam, T>((p, _) => RunAsync(ct => func(p, ct), state, configureAwait), param, configureAwait, token).ConfigureAwait(configureAwait))
+								.SetPolicyName(PolicyName);
+
+				FinalizeTimeoutResult(result, state);
+			}
+			finally
+			{
+				if (!state.Abandoned)
+				{
+					state.Dispose();
+				}
 			}
 			return await HandlePolicyResultAsync(result, configureAwait, token).ConfigureAwait(configureAwait);
 		}
 
 		// Runs strictly after Execute* and strictly before HandlePolicyResult*, so result handlers
-		// observe the finalized state. The timed-out flag and the recorded marker must agree:
-		// never guess an outcome from a single signal.
+		// observe the finalized state. A timeout is detected from either the state flag or a
+		// recorded marker, and finalization is deterministic and never throws.
 		private void FinalizeTimeoutResult(PolicyResult result, TimeoutState state)
 		{
 			TimeoutRejectedExceptionInner recordedMarker = null;
@@ -493,16 +561,8 @@ namespace PoliNorError
 				return;
 			}
 
-			if (!state.TimedOut || recordedMarker is null)
-			{
-				throw new InvalidOperationException(
-					$"{nameof(TimeoutPolicy)} finalization invariant violated: {nameof(state.TimedOut)}={state.TimedOut}, markerRecorded={!(recordedMarker is null)}.");
-			}
-
-			result.ReplaceError(recordedMarker, new TimeoutRejectedException(Timeout));
-			// A policy timeout is not a filter outcome.
-			result.ErrorFilterUnsatisfied = false;
-			result.SetFailedInner(PolicyResultFailedReason.Timeout);
+			var timeoutException = new TimeoutRejectedException(state.Timeout);
+			result.SetTimeoutFailed(timeoutException, recordedMarker);
 		}
 
 		/// <summary>

@@ -198,6 +198,17 @@ namespace PoliNorError
 			}
 
 			/// <summary>
+			/// Adds a hard exclusion for a specific exception type. Hard exclusions are evaluated
+			/// before any user include/exclude predicate, so user predicates are never invoked for
+			/// a matching exception.
+			/// </summary>
+			/// <typeparam name="TException">The type of exception to hard-exclude.</typeparam>
+			internal void AddHardExcludedErrorFilter<TException>() where TException : Exception
+			{
+				FilterSet.AddHardExcludedErrorFilter(ExpressionHelper.GetTypedErrorFilter<TException>(null));
+			}
+
+			/// <summary>
 			/// Appends all filters from another <see cref="ExceptionFilter"/> to this filter.
 			/// </summary>
 			/// <param name="exceptionFilter">The <see cref="ExceptionFilter"/> whose filters should be appended.</param>
