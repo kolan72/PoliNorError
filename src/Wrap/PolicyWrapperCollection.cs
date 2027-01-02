@@ -12,14 +12,14 @@ namespace PoliNorError
 
 		private ThrowOnWrappedCollectionFailed _throwOnWrappedCollectionFailed = ThrowOnWrappedCollectionFailed.None;
 
-		public PolicyWrapperCollection(IEnumerable<IPolicyBase> policies, Func<CancellationToken, Task> func, CancellationToken token, ThrowOnWrappedCollectionFailed throwOnWrappedCollectionFailed, bool configureAwait)
-			: base(func, token, configureAwait)
+		public PolicyWrapperCollection(IEnumerable<IPolicyBase> policies, Func<CancellationToken, Task> func, CancellationToken token, ThrowOnWrappedCollectionFailed throwOnWrappedCollectionFailed, bool configureAwait, bool synchronizeResults = false)
+			: base(func, token, configureAwait, synchronizeResults)
 		{
 			SetPoliciesParams(policies, throwOnWrappedCollectionFailed);
 		}
 
-		public PolicyWrapperCollection(IEnumerable<IPolicyBase> policies, Action action, CancellationToken token, ThrowOnWrappedCollectionFailed throwOnWrappedCollectionFailed)
-			: base(action, token)
+		public PolicyWrapperCollection(IEnumerable<IPolicyBase> policies, Action action, CancellationToken token, ThrowOnWrappedCollectionFailed throwOnWrappedCollectionFailed, bool synchronizeResults = false)
+			: base(action, token, synchronizeResults)
 		{
 			SetPoliciesParams(policies, throwOnWrappedCollectionFailed);
 		}

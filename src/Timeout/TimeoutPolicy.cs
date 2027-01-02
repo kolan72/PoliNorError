@@ -156,7 +156,7 @@ namespace PoliNorError
 			PolicyResult result;
 			try
 			{
-				var (Act, Wrapper) = WrapDelegateIfNeed(action, state.LinkedToken);
+				var (Act, Wrapper) = WrapDelegateIfNeed(action, state.LinkedToken, synchronizeResults: true);
 				result = _simpleProcessor.Execute(() => RunSync(Act, state), token)
 							  .SetWrappedPolicyResults(Wrapper, PolicyName);
 
@@ -197,7 +197,7 @@ namespace PoliNorError
 			PolicyResult<T> result;
 			try
 			{
-				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken);
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, synchronizeResults: true);
 				result = _simpleProcessor.Execute(() => RunSync(Fn, state), token)
 							  .SetWrappedPolicyResults(Wrapper, PolicyName);
 
@@ -341,7 +341,7 @@ namespace PoliNorError
 			PolicyResult result;
 			try
 			{
-				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait, synchronizeResults: true);
 				result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
 								.SetWrappedPolicyResults(Wrapper, PolicyName);
 
@@ -383,7 +383,7 @@ namespace PoliNorError
 			PolicyResult<T> result;
 			try
 			{
-				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait);
+				var (Fn, Wrapper) = WrapDelegateIfNeed(func, state.LinkedToken, configureAwait, synchronizeResults: true);
 				result = (await _simpleProcessor.ExecuteAsync(ct => RunAsync(Fn, state, configureAwait), configureAwait, token).ConfigureAwait(configureAwait))
 								.SetWrappedPolicyResults(Wrapper, PolicyName);
 

@@ -12,15 +12,15 @@ namespace PoliNorError
 		protected readonly Action _action;
 		protected readonly FlexSyncEnumerable<PolicyDelegateResult>.IWrapper _policyHandledResults;
 
-		private protected PolicyWrapper(Func<CancellationToken, Task> func, CancellationToken token, bool configureAwait) : base(token, configureAwait)
+		private protected PolicyWrapper(Func<CancellationToken, Task> func, CancellationToken token, bool configureAwait, bool synchronizeResults = false) : base(token, configureAwait)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(true);
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(synchronizeResults);
 			_func = func;
 		}
 
-		private protected PolicyWrapper(Action action, CancellationToken token) : base(token)
+		private protected PolicyWrapper(Action action, CancellationToken token, bool synchronizeResults = false) : base(token)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(true);
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult>(synchronizeResults);
 			_action = action;
 		}
 
