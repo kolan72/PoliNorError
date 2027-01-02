@@ -19,6 +19,7 @@ Heavily inspired by  [Polly](https://github.com/App-vNext/Polly).
 - [FallbackPolicy](#fallbackpolicy)
 - [Retry-Then-Fallback](#retry-then-fallback)
 - [SimplePolicy](#simplepolicy)
+- [TimeoutPolicy](#timeoutpolicy)
 - [PolicyDelegate](#policydelegate)
 - [PolicyDelegateCollection](#policydelegatecollection)
 - [PolicyDelegateCollectionResult](#policydelegatecollectionresult)
@@ -734,6 +735,26 @@ var result = policy.Handle(() => File.Copy(source, dest));
 ```
 The failed flag matters in three places: as an element of a `PolicyCollection` or a `PolicyDelegateCollection` a handled error does **not** stop the sequential chain — the next element runs and the final result reports the failure (the opposite of the early-exit behavior of a default `SimplePolicy` mentioned above); as an inner policy of `WrapUp`/`Then` the wrapper rethrows `PolicyResult.UnprocessedError` to the outer policy, so an outer retry or fallback reacts to the original exception (the same way `RateLimitPolicy` does); and standalone or in a pipeline callers get a single authoritative `PolicyResult.IsFailed` flag instead of inspecting `PolicyResult.NoError`.  
 The default `PolicyResult.PolicyName` is still `SimplePolicy`, so use `WithPolicyName` if results must be distinguishable from a default instance.
+
+### TimeoutPolicy
+`TimeoutPolicy` enforces a hard deadline on the handled delegate. When the timeout expires first, the result is failed with `PolicyResultFailedReason.Timeout` and records a `TimeoutRejectedException`; inspect it with `result.IsTimeoutRejected()`.
+```csharp
+var policy = new TimeoutPolicy(TimeSpan.FromSeconds(2));
+
+var result = await policy.HandleAsync(async (ct) => await httpClient.GetAsync(url, ct), token);
+
+// result.IsTimeoutRejected() == true, result.FailedReason == PolicyResultFailedReason.Timeout,
+// result.LastError is TimeoutRejectedException, result.Result == default.
+```
+The outcome is **recorded, not thrown**: `Handle`/`HandleAsync` always return a `PolicyResult`. On a timeout `IsFailed` is `true`, `IsCanceled` is `false`, `ErrorFilterUnsatisfied` is `false`, error processors are **not** invoked, and registered `PolicyResult` handlers observe the finalized state.
+
+A few nuances:
+- **Filter scope.** Error filters and error processors apply only to exceptions thrown by the delegate. The policy's own timeout bypasses them (the same way a `RateLimitPolicy` rejection does): its internal marker is hard-excluded before any user filter predicate is evaluated and is replaced before the result is exposed. A `TimeoutRejectedException` thrown by the delegate itself — or rethrown from a nested `TimeoutPolicy` — is an ordinary exception: it is filtered/processed and reported as `PolicyProcessorFailed`, never as `Timeout`.
+- **Caller cancellation wins.** A pre-canceled token skips the timeout machinery entirely (canceled-early result); a cancellation observed while the delegate runs is reported as a canceled result (`PolicyCanceledError`), never as a timeout. Caller cancellation always takes precedence over the deadline.
+- **Deadline scope.** The deadline starts when handling starts and includes the delegate's synchronous prefix. Synchronously blocking code cannot be preempted without offloading: the call returns once that code yields or returns and is then reported as a timeout. The linked token passed to the delegate is valid only while the delegate is running; late registration from fire-and-forget child work is not supported. Abandoned work that never completes retains its token/state until completion.
+- **Chains continue.** A timeout result does not stop a sequential `PolicyCollection`/`PolicyDelegateCollection` chain — the next element runs (unlike an `ExecutionDenied` gate rejection).
+- **Wrapping.** As an inner wrapped policy the wrapper rethrows the recorded `TimeoutRejectedException` to the outer policy as an ordinary exception; as an outer wrapper the deadline token flows into the wrapped policy so it observes the deadline too. Wrapped policy results stored on the returned result are a snapshot taken when handling returns.
+- **Sync overloads offload.** The synchronous overloads enforce the deadline with `Task.Run` + `Wait(remaining)`: the delegate moves to the thread pool (changing synchronization-context/thread-affinity semantics), may keep running (with its side effects) after `Handle` returns, and its late exceptions are swallowed and never surface as unobserved task exceptions. The `timeout` must be greater than zero and at most `Int32.MaxValue` milliseconds.
 
 ### PolicyDelegate
 A `PolicyDelegate` just pack delegate with a policy into a single object.
@@ -1485,7 +1506,7 @@ var result = await pipeline("hello", CancellationToken.None);
 // result.Result == 10
 ```
 
-Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, and `CircuitBreakerPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
+Async pipelines currently support `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, `CircuitBreakerPolicy`, and `TimeoutPolicy`. `PipelineResult<T>` and `OnError` error-processor configuration use the same model as sync pipelines, and the fluent methods mirror the sync builder (`StartWithRetry`, `StartWithInfiniteRetry`, `StartWithFallback`, `AddFunc`, `AddFuncWithRetry`, `AddFuncWithInfiniteRetry`, `AddFuncWithFallback`, `OnError`).
 
 ### Calling Func and Action delegates in a resilient manner
 There are delegate extension methods that allow aforementioned delegates to be called in a resilient manner.  

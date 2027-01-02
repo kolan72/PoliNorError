@@ -287,7 +287,7 @@ Rule of thumb:
 - **Same work, several resilience strategies** → `PolicyCollection`.
 - **Several different works, try until one succeeds** → `PolicyDelegateCollection`.
 - **Typed multi-step transformation with per-step policies** → `PipelineFuncBuilder`.
-- **Asynchronous typed multi-step transformation with per-step policies** → `AsyncPipelineFuncBuilder` (supports `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, and `CircuitBreakerPolicy`).
+- **Asynchronous typed multi-step transformation with per-step policies** → `AsyncPipelineFuncBuilder` (supports `SimplePolicy`, `RetryPolicy`, `FallbackPolicy`, `RateLimitPolicy`, `CircuitBreakerPolicy`, and `TimeoutPolicy`).
 
 ## Subtle points
 
