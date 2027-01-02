@@ -130,7 +130,7 @@ namespace PoliNorError
 		/// </summary>
 		public Exception UnprocessedError
 		{
-			get { return _unprocessedError ?? ((IsFailed && (FailedReason == PolicyResultFailedReason.DelegateIsNull || FailedReason == PolicyResultFailedReason.PolicyProcessorFailed || FailedReason == PolicyResultFailedReason.UnhandledError || FailedReason == PolicyResultFailedReason.ExecutionDenied))
+			get { return _unprocessedError ?? ((IsFailed && (FailedReason == PolicyResultFailedReason.DelegateIsNull || FailedReason == PolicyResultFailedReason.PolicyProcessorFailed || FailedReason == PolicyResultFailedReason.UnhandledError || FailedReason == PolicyResultFailedReason.ExecutionDenied || FailedReason == PolicyResultFailedReason.Timeout))
 														? LastError
 														: null); }
 			internal set { _unprocessedError = value; }
@@ -233,6 +233,24 @@ namespace PoliNorError
 		{
 			_errors.Add(exception);
 			_lastError = exception;
+		}
+
+		// Swaps a recorded error in place (used by TimeoutPolicy to replace its internal
+		// marker exception with the public TimeoutRejectedException before the result is exposed).
+		internal void ReplaceError(Exception oldError, Exception newError)
+		{
+			if (!_errors.Replace(oldError, newError))
+			{
+				return;
+			}
+			if (ReferenceEquals(_lastError, oldError))
+			{
+				_lastError = newError;
+			}
+			if (ReferenceEquals(_unprocessedError, oldError))
+			{
+				_unprocessedError = newError;
+			}
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -478,7 +496,14 @@ namespace PoliNorError
 		/// In sequential policy chains a result with this reason stops the chain:
 		/// remaining policies are not executed.
 		/// </summary>
-		ExecutionDenied
+		ExecutionDenied,
+		/// <summary>
+		/// The deadline of a <see cref="TimeoutPolicy"/> expired before the delegate completed.
+		/// The policy itself ran and returned a failed result whose error is a
+		/// <see cref="TimeoutRejectedException"/>. Unlike <see cref="ExecutionDenied"/>,
+		/// a result with this reason does not stop a sequential policy chain.
+		/// </summary>
+		Timeout
 	}
 
 	internal class PolicyStatus

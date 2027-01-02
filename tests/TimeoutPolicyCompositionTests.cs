@@ -1,0 +1,218 @@
+using NUnit.Framework;
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace PoliNorError.Tests
+{
+	[TestFixture]
+	public class TimeoutPolicyCompositionTests
+	{
+		private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(60);
+
+		[Test]
+		public void Should_OuterRetry_ReRun_Delegate_And_Receive_Public_TimeoutRejectedException_When_Inner_TimesOut()
+		{
+			int attempts = 0;
+			var outer = new TimeoutPolicy(ShortTimeout)
+				.Then(new RetryPolicy(1).WithWait(TimeSpan.Zero));
+
+			var result = outer.Handle(() =>
+			{
+				attempts++;
+				Thread.Sleep(300);
+			});
+
+			Assert.That(attempts, Is.EqualTo(2));
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(2));
+			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+		}
+
+		[Test]
+		public void Should_OuterFallback_Run_When_Inner_Times_Out()
+		{
+			bool fallbackRan = false;
+			var outer = new TimeoutPolicy(ShortTimeout)
+				.Then(new FallbackPolicy().WithFallbackAction(() => fallbackRan = true));
+
+			var result = outer.Handle(() => Thread.Sleep(300));
+
+			Assert.That(fallbackRan, Is.True);
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.IsFailed, Is.False);
+			Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(1));
+			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+		}
+
+		[Test]
+		public async Task Should_LinkedToken_Cancel_InnerRetry_When_Timeout_Is_Outer_Async()
+		{
+			int attempts = 0;
+			var outer = new RetryPolicy(5)
+				.WithWait(TimeSpan.Zero)
+				.Then(new TimeoutPolicy(ShortTimeout));
+
+			var result = await outer.HandleAsync(async ct =>
+			{
+				attempts++;
+				await Task.Delay(System.Threading.Timeout.Infinite, ct);
+			});
+
+			Assert.That(result.IsTimeoutRejected(), Is.True);
+			// The deadline token reached the inner retry, so it classified the cancellation
+			// instead of retrying.
+			Assert.That(attempts, Is.EqualTo(1));
+			Assert.That(result.Errors.Count(), Is.EqualTo(1));
+			Assert.That(result.Errors.Single(), Is.TypeOf<TimeoutRejectedException>());
+			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+		}
+
+		[Test]
+		public void Should_Timeout_With_InnerRetry_As_Outer_Sync()
+		{
+			int attempts = 0;
+			var outer = new RetryPolicy(5)
+				.WithWait(TimeSpan.Zero)
+				.Then(new TimeoutPolicy(ShortTimeout));
+
+			var result = outer.Handle(() =>
+			{
+				attempts++;
+				Thread.Sleep(300);
+			});
+
+			Assert.That(result.IsTimeoutRejected(), Is.True);
+			Assert.That(attempts, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Should_Continue_Sequential_Chain_After_Timeout()
+		{
+			int calls = 0;
+			var collection = PolicyCollection.Create(new TimeoutPolicy(ShortTimeout), new SimplePolicy());
+
+			var result = collection.HandleDelegate(() =>
+			{
+				calls++;
+				Thread.Sleep(300);
+			});
+
+			Assert.That(calls, Is.EqualTo(2));
+			Assert.That(result.PolicyDelegateResults.Count(), Is.EqualTo(2));
+			Assert.That(result.PolicyDelegatesUnused, Is.Empty);
+
+			var timeoutResult = result.PolicyDelegateResults.First().Result;
+			Assert.That(timeoutResult.IsTimeoutRejected(), Is.True);
+		}
+
+		[Test]
+		public async Task Should_Continue_Sequential_Chain_After_Timeout_Async()
+		{
+			int calls = 0;
+			Func<CancellationToken, Task> func = async ct =>
+			{
+				calls++;
+				await Task.Delay(300, ct);
+			};
+
+			var collection = PolicyDelegateCollection.Create(
+				new TimeoutPolicy(ShortTimeout).ToPolicyDelegate(func),
+				new SimplePolicy().ToPolicyDelegate(func));
+
+			var result = await collection.HandleAllAsync();
+
+			Assert.That(calls, Is.EqualTo(2));
+			Assert.That(result.PolicyDelegateResults.Count(), Is.EqualTo(2));
+			Assert.That(result.PolicyDelegatesUnused, Is.Empty);
+			Assert.That(result.PolicyDelegateResults.First().Result.IsTimeoutRejected(), Is.True);
+		}
+
+		[Test]
+		public void Should_Fail_Pipeline_Step_With_Timeout_Sync()
+		{
+			Func<int, string> func = i =>
+			{
+				Thread.Sleep(300);
+				return i.ToString();
+			};
+
+			var pipeline = PipelineFuncBuilder.StartWith(func, new TimeoutPolicy(ShortTimeout)).Build();
+			var result = pipeline(42, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.Result, Is.EqualTo(default(string)));
+			Assert.That(result.FailedPolicyResult.IsTimeoutRejected(), Is.True);
+		}
+
+		[Test]
+		public async Task Should_Fail_Pipeline_Step_With_Timeout_Async()
+		{
+			Func<int, CancellationToken, Task<string>> func = async (i, ct) =>
+			{
+				await Task.Delay(300, ct);
+				return i.ToString();
+			};
+
+			var pipeline = AsyncPipelineFuncBuilder.StartWith(func, new TimeoutPolicy(ShortTimeout)).Build();
+			var result = await pipeline(42, CancellationToken.None);
+
+			Assert.That(result.IsFailed, Is.True);
+			Assert.That(result.Result, Is.EqualTo(default(string)));
+			Assert.That(result.FailedPolicyResult.IsTimeoutRejected(), Is.True);
+		}
+
+		[Test]
+		public async Task Should_Not_Misclassify_Nested_Timeout_As_Its_Own_When_Outer_Deadline_Did_Not_Fire()
+		{
+			// Inner = short deadline, outer = generous deadline: the inner timeout surfaces to the
+			// outer policy as an ordinary public TimeoutRejectedException, not as the outer's own Timeout.
+			var outer = new TimeoutPolicy(ShortTimeout)
+				.Then(new TimeoutPolicy(TimeSpan.FromSeconds(10)));
+
+			var result = await outer.HandleAsync(_ => Task.Delay(TimeSpan.FromSeconds(5)));
+
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+			Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(1));
+			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+		}
+
+		[Test]
+		public void Should_Propagate_PolicyName_To_Result()
+		{
+			var defaultNamed = new TimeoutPolicy(TimeSpan.FromSeconds(1));
+			Assert.That(defaultNamed.PolicyName, Is.EqualTo("TimeoutPolicy"));
+
+			var named = new TimeoutPolicy(ShortTimeout).WithPolicyName("Deadline");
+			var result = named.Handle(() => Thread.Sleep(300));
+
+			Assert.That(result.PolicyName, Is.EqualTo("Deadline"));
+			Assert.That(result.IsTimeoutRejected(), Is.True);
+		}
+
+		[Test]
+		public async Task Should_Record_Wrapped_Policy_Results_When_Timeout_Is_Outer_And_Delegate_Succeeds()
+		{
+			bool innerRan = false;
+			var outer = new SimplePolicy().Then(new TimeoutPolicy(GenerousTimeout()));
+
+			var result = await outer.HandleAsync(_ =>
+			{
+				innerRan = true;
+				return Task.CompletedTask;
+			});
+
+			Assert.That(innerRan, Is.True);
+			Assert.That(result.IsSuccess, Is.True);
+			Assert.That(result.IsTimeoutRejected(), Is.False);
+			Assert.That(result.WrappedPolicyResults, Is.Not.Null);
+			Assert.That(result.WrappedPolicyResults.Count(), Is.EqualTo(1));
+		}
+
+		private static TimeSpan GenerousTimeout() => TimeSpan.FromSeconds(10);
+	}
+}
