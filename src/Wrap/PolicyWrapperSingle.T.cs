@@ -7,14 +7,14 @@ namespace PoliNorError
 	internal class PolicyWrapperSingle<T> : PolicyWrapper<T>
 	{
 		protected IPolicyBase _policyBase;
-		internal PolicyWrapperSingle(IPolicyBase policyBase, Func<CancellationToken, Task<T>> func, CancellationToken token, bool configureAwait)
-			: base(func, token, configureAwait)
+		internal PolicyWrapperSingle(IPolicyBase policyBase, Func<CancellationToken, Task<T>> func, CancellationToken token, bool configureAwait, bool synchronizeResults = false)
+			: base(func, token, configureAwait, synchronizeResults)
 		{
 			SetPolicyParam(policyBase);
 		}
 
-		internal PolicyWrapperSingle(IPolicyBase policyBase, Func<T> func, CancellationToken token)
-			: base(func, token)
+		internal PolicyWrapperSingle(IPolicyBase policyBase, Func<T> func, CancellationToken token, bool synchronizeResults = false)
+			: base(func, token, synchronizeResults)
 		{
 			SetPolicyParam(policyBase);
 		}

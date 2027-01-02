@@ -108,47 +108,47 @@ namespace PoliNorError
 			_policyWrapperFactory = new PolicyWrapperFactory(policies, throwOnWrappedCollectionFailed);
 		}
 
-		internal (Action Act, PolicyWrapper Wrapper) WrapDelegateIfNeed(Action action, CancellationToken token)
+		internal (Action Act, PolicyWrapper Wrapper) WrapDelegateIfNeed(Action action, CancellationToken token, bool synchronizeResults = false)
 		{
 			if (!HasPolicyWrapperFactory)
 			{
 				return (action, null);
 			}
 
-			var wrapper = _policyWrapperFactory.CreateWrapper(action, token);
+			var wrapper = _policyWrapperFactory.CreateWrapper(action, token, synchronizeResults);
 			return (wrapper.Handle, wrapper);
 		}
 
-		internal (Func<T> Fn, PolicyWrapper<T> Wrapper) WrapDelegateIfNeed<T>(Func<T> fn, CancellationToken token)
+		internal (Func<T> Fn, PolicyWrapper<T> Wrapper) WrapDelegateIfNeed<T>(Func<T> fn, CancellationToken token, bool synchronizeResults = false)
 		{
 			if (!HasPolicyWrapperFactory)
 			{
 				return (fn, null);
 			}
 
-			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token);
+			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token, synchronizeResults);
 			return (wrapper.Handle, wrapper);
 		}
 
-		internal (Func<CancellationToken, Task> Fn, PolicyWrapper Wrapper) WrapDelegateIfNeed(Func<CancellationToken, Task> fn, CancellationToken token, bool configureAwait)
+		internal (Func<CancellationToken, Task> Fn, PolicyWrapper Wrapper) WrapDelegateIfNeed(Func<CancellationToken, Task> fn, CancellationToken token, bool configureAwait, bool synchronizeResults = false)
 		{
 			if (!HasPolicyWrapperFactory)
 			{
 				return (fn, null);
 			}
 
-			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token, configureAwait);
+			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token, configureAwait, synchronizeResults);
 			return (wrapper.HandleAsync, wrapper);
 		}
 
-		internal (Func<CancellationToken, Task<T>> Fn, PolicyWrapper<T> Wrapper) WrapDelegateIfNeed<T>(Func<CancellationToken, Task<T>> fn, CancellationToken token, bool configureAwait)
+		internal (Func<CancellationToken, Task<T>> Fn, PolicyWrapper<T> Wrapper) WrapDelegateIfNeed<T>(Func<CancellationToken, Task<T>> fn, CancellationToken token, bool configureAwait, bool synchronizeResults = false)
 		{
 			if (!HasPolicyWrapperFactory)
 			{
 				return (fn, null);
 			}
 
-			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token, configureAwait);
+			var wrapper = _policyWrapperFactory.CreateWrapper(fn, token, configureAwait, synchronizeResults);
 			return (wrapper.HandleAsync, wrapper);
 		}
 

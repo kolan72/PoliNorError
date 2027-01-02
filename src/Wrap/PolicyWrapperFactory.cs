@@ -25,51 +25,51 @@ namespace PoliNorError
 			WrapSinglePolicy = false;
 		}
 
-		internal PolicyWrapper CreateWrapper(Action action, CancellationToken token)
+		internal PolicyWrapper CreateWrapper(Action action, CancellationToken token, bool synchronizeResults = false)
 		{
 			if (WrapSinglePolicy)
 			{
-				return new PolicyWrapperSingle(_wrappedPolicy, action, token);
+				return new PolicyWrapperSingle(_wrappedPolicy, action, token, synchronizeResults);
 			}
 			else
 			{
-				return new PolicyWrapperCollection(_wrappePolices, action, token, _throwOnWrappedCollectionFailed);
+				return new PolicyWrapperCollection(_wrappePolices, action, token, _throwOnWrappedCollectionFailed, synchronizeResults);
 			}
 		}
 
-		internal PolicyWrapper CreateWrapper(Func<CancellationToken, Task> func, CancellationToken token, bool configureAwait)
+		internal PolicyWrapper CreateWrapper(Func<CancellationToken, Task> func, CancellationToken token, bool configureAwait, bool synchronizeResults = false)
 		{
 			if (WrapSinglePolicy)
 			{
-				return new PolicyWrapperSingle(_wrappedPolicy, func, token, configureAwait);
+				return new PolicyWrapperSingle(_wrappedPolicy, func, token, configureAwait, synchronizeResults);
 			}
 			else
 			{
-				return new PolicyWrapperCollection(_wrappePolices, func, token, _throwOnWrappedCollectionFailed, configureAwait);
+				return new PolicyWrapperCollection(_wrappePolices, func, token, _throwOnWrappedCollectionFailed, configureAwait, synchronizeResults);
 			}
 		}
 
-		internal PolicyWrapper<T> CreateWrapper<T>(Func<T> fn, CancellationToken token)
+		internal PolicyWrapper<T> CreateWrapper<T>(Func<T> fn, CancellationToken token, bool synchronizeResults = false)
 		{
 			if (WrapSinglePolicy)
 			{
-				return new PolicyWrapperSingle<T>(_wrappedPolicy, fn, token);
+				return new PolicyWrapperSingle<T>(_wrappedPolicy, fn, token, synchronizeResults);
 			}
 			else
 			{
-				return new PolicyWrapperCollection<T>(_wrappePolices, fn, token, _throwOnWrappedCollectionFailed);
+				return new PolicyWrapperCollection<T>(_wrappePolices, fn, token, _throwOnWrappedCollectionFailed, synchronizeResults);
 			}
 		}
 
-		internal PolicyWrapper<T> CreateWrapper<T>(Func<CancellationToken, Task<T>> fn, CancellationToken token, bool configureAwait)
+		internal PolicyWrapper<T> CreateWrapper<T>(Func<CancellationToken, Task<T>> fn, CancellationToken token, bool configureAwait, bool synchronizeResults = false)
 		{
 			if (WrapSinglePolicy)
 			{
-				return new PolicyWrapperSingle<T>(_wrappedPolicy, fn, token, configureAwait);
+				return new PolicyWrapperSingle<T>(_wrappedPolicy, fn, token, configureAwait, synchronizeResults);
 			}
 			else
 			{
-				return new PolicyWrapperCollection<T>(_wrappePolices, fn, token, _throwOnWrappedCollectionFailed, configureAwait);
+				return new PolicyWrapperCollection<T>(_wrappePolices, fn, token, _throwOnWrappedCollectionFailed, configureAwait, synchronizeResults);
 			}
 		}
 

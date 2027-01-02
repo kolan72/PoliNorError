@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,15 +13,15 @@ namespace PoliNorError
 
 		protected readonly FlexSyncEnumerable<PolicyDelegateResult<T>> _policyHandledResults;
 
-		private protected PolicyWrapper(Func<CancellationToken, Task<T>> funcAsync, CancellationToken token, bool configureAwait) : base(token, configureAwait)
+		private protected PolicyWrapper(Func<CancellationToken, Task<T>> funcAsync, CancellationToken token, bool configureAwait, bool synchronizeResults = false) : base(token, configureAwait)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult<T>>(!configureAwait);
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult<T>>(synchronizeResults);
 			_funcAsync = funcAsync;
 		}
 
-		private protected PolicyWrapper(Func<T> func, CancellationToken token) : base(token)
+		private protected PolicyWrapper(Func<T> func, CancellationToken token, bool synchronizeResults = false) : base(token)
 		{
-			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult<T>>();
+			_policyHandledResults = new FlexSyncEnumerable<PolicyDelegateResult<T>>(synchronizeResults);
 			_func = func;
 		}
 
@@ -28,6 +29,6 @@ namespace PoliNorError
 
 		internal abstract Task<T> HandleAsync(CancellationToken token);
 
-		internal IEnumerable<PolicyDelegateResult<T>> PolicyDelegateResults => _policyHandledResults;
+		internal IEnumerable<PolicyDelegateResult<T>> GetPolicyDelegateResultsSnapshot() => _policyHandledResults.ToList();
 	}
 }

@@ -321,7 +321,7 @@ namespace PoliNorError
 		{
 			if (wrapper != null)
 			{
-				policyResult.WrappedPolicyResults = wrapper.PolicyDelegateResults;
+				policyResult.WrappedPolicyResults = wrapper.GetPolicyDelegateResultsSnapshot();
 			}
 			return policyResult;
 		}
@@ -330,7 +330,7 @@ namespace PoliNorError
 		{
 			if (wrapper != null)
 			{
-				policyResult.WrappedPolicyResults = wrapper.PolicyDelegateResults;
+				policyResult.WrappedPolicyResults = wrapper.GetPolicyDelegateResultsSnapshot();
 			}
 			return policyResult;
 		}
