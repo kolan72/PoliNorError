@@ -89,6 +89,55 @@ namespace PoliNorError.Tests
 			}
 		}
 
+		private sealed class SyncDelegateGate : IDisposable
+		{
+			private readonly ManualResetEventSlim _release = new ManualResetEventSlim(false);
+			private readonly TaskCompletionSource<object> _completed =
+				new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+			public void BlockUntilReleased()
+			{
+				try
+				{
+					_release.Wait(TimeSpan.FromSeconds(10));
+				}
+				finally
+				{
+					_completed.TrySetResult(null);
+				}
+			}
+
+			public void ReleaseAndWait()
+			{
+				_release.Set();
+				Assert.That(_completed.Task.Wait(TimeSpan.FromSeconds(5)), Is.True,
+					"Abandoned delegate did not finish after release.");
+			}
+
+			public void Dispose()
+			{
+				_release.Set();
+				_release.Dispose();
+			}
+		}
+
+		private static void WaitForDeadlineCancellation(CancellationToken token)
+		{
+			using (var gate = new ManualResetEventSlim(false))
+			using (token.Register(() => gate.Set()))
+			{
+				Assert.That(gate.Wait(TimeSpan.FromSeconds(5)), Is.True,
+					"Deadline token was not canceled in time.");
+			}
+		}
+
+		private static void ForceGc()
+		{
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+		}
+
 		[TestCase(false)]
 		[TestCase(true)]
 		public async Task Should_Timeout_Async_When_Delegate_Honors_Deadline_Token(bool configureAwait)
@@ -415,14 +464,19 @@ namespace PoliNorError.Tests
 			bool ran = false;
 			var policy = new TimeoutPolicy(ShortTimeout);
 
-			var result = policy.Handle(() =>
+			using (var gate = new SyncDelegateGate())
 			{
-				ran = true;
-				Thread.Sleep(500);
-			});
+				var result = policy.Handle(() =>
+				{
+					ran = true;
+					gate.BlockUntilReleased();
+				});
 
-			Assert.That(ran, Is.True);
-			AssertTimeoutResultShape(result, ShortTimeout);
+				gate.ReleaseAndWait();
+
+				Assert.That(ran, Is.True);
+				AssertTimeoutResultShape(result, ShortTimeout);
+			}
 		}
 
 		[Test]
@@ -430,14 +484,19 @@ namespace PoliNorError.Tests
 		{
 			var policy = new TimeoutPolicy(ShortTimeout);
 
-			var result = policy.Handle(() =>
+			using (var gate = new SyncDelegateGate())
 			{
-				Thread.Sleep(500);
-				return 42;
-			});
+				var result = policy.Handle(() =>
+				{
+					gate.BlockUntilReleased();
+					return 42;
+				});
 
-			Assert.That(result.Result, Is.EqualTo(default(int)));
-			AssertTimeoutResultShape(result, ShortTimeout);
+				gate.ReleaseAndWait();
+
+				Assert.That(result.Result, Is.EqualTo(default(int)));
+				AssertTimeoutResultShape(result, ShortTimeout);
+			}
 		}
 
 		[Test]
@@ -445,18 +504,26 @@ namespace PoliNorError.Tests
 		{
 			var policy = new TimeoutPolicy(ShortTimeout);
 
-			var actionResult = policy.Handle((int p) => Thread.Sleep(500), 1);
-			Assert.That(actionResult.IsTimeoutRejected(), Is.True);
-			AssertNoInnerMarker(actionResult);
-
-			var funcResult = policy.Handle((int p) =>
+			using (var actionGate = new SyncDelegateGate())
 			{
-				Thread.Sleep(500);
-				return p;
-			}, 42);
-			Assert.That(funcResult.IsTimeoutRejected(), Is.True);
-			Assert.That(funcResult.Result, Is.EqualTo(default(int)));
-			AssertNoInnerMarker(funcResult);
+				var actionResult = policy.Handle((int p) => actionGate.BlockUntilReleased(), 1);
+				actionGate.ReleaseAndWait();
+				Assert.That(actionResult.IsTimeoutRejected(), Is.True);
+				AssertNoInnerMarker(actionResult);
+			}
+
+			using (var funcGate = new SyncDelegateGate())
+			{
+				var funcResult = policy.Handle((int p) =>
+				{
+					funcGate.BlockUntilReleased();
+					return p;
+				}, 42);
+				funcGate.ReleaseAndWait();
+				Assert.That(funcResult.IsTimeoutRejected(), Is.True);
+				Assert.That(funcResult.Result, Is.EqualTo(default(int)));
+				AssertNoInnerMarker(funcResult);
+			}
 		}
 
 		[Test]
@@ -499,9 +566,10 @@ namespace PoliNorError.Tests
 		}
 
 		[Test]
-		public void Should_Not_Raise_UnobservedTaskException_When_Abandoned_Delegate_Faults_Later()
+		public async Task Should_Not_Raise_UnobservedTaskException_When_Abandoned_Delegate_Faults_Later()
 		{
 			var started = new TaskCompletionSource<object>();
+			var lateFaultGate = new SyncDelegateGate();
 			UnobservedTaskExceptionEventArgs unobservedArgs = null;
 
 			EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) => unobservedArgs = e;
@@ -512,23 +580,23 @@ namespace PoliNorError.Tests
 				var result = policy.Handle(() =>
 				{
 					started.SetResult(null);
-					Thread.Sleep(200);
+					lateFaultGate.BlockUntilReleased();
 					throw new InvalidOperationException("late boom");
 				});
 
 				Assert.That(result.IsTimeoutRejected(), Is.True);
-				started.Task.Wait(TimeSpan.FromSeconds(5));
-				Thread.Sleep(400);
+				Assert.That(started.Task.Wait(TimeSpan.FromSeconds(5)), Is.True);
+				lateFaultGate.ReleaseAndWait();
+				await Task.Delay(50);
 
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
+				ForceGc();
 
 				Assert.That(unobservedArgs, Is.Null);
 			}
 			finally
 			{
 				TaskScheduler.UnobservedTaskException -= handler;
+				lateFaultGate.Dispose();
 			}
 		}
 
@@ -537,6 +605,8 @@ namespace PoliNorError.Tests
 		public void Should_Report_Caller_Cancellation_Over_Timeout_On_Sync_Path(bool generic)
 		{
 			var started = new ManualResetEventSlim(false);
+			var cancellationIssued = new ManualResetEventSlim(false);
+			var delegateDone = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 			using (var cts = new CancellationTokenSource())
 			{
 				var policy = new TimeoutPolicy(TimeSpan.FromSeconds(5));
@@ -545,6 +615,7 @@ namespace PoliNorError.Tests
 					if (started.Wait(TimeSpan.FromSeconds(5)))
 					{
 						cts.Cancel();
+						cancellationIssued.Set();
 					}
 				});
 
@@ -554,8 +625,15 @@ namespace PoliNorError.Tests
 					result = policy.Handle(() =>
 					{
 						started.Set();
-						Thread.Sleep(300);
-						return 42;
+						try
+						{
+							cancellationIssued.Wait(TimeSpan.FromSeconds(5));
+							return 42;
+						}
+						finally
+						{
+							delegateDone.TrySetResult(null);
+						}
 					}, cts.Token);
 				}
 				else
@@ -563,17 +641,27 @@ namespace PoliNorError.Tests
 					result = policy.Handle(() =>
 					{
 						started.Set();
-						Thread.Sleep(300);
+						try
+						{
+							cancellationIssued.Wait(TimeSpan.FromSeconds(5));
+						}
+						finally
+						{
+							delegateDone.TrySetResult(null);
+						}
 					}, cts.Token);
 				}
 
 				Assert.That(cancellationTask.Wait(TimeSpan.FromSeconds(5)), Is.True);
+				Assert.That(delegateDone.Task.Wait(TimeSpan.FromSeconds(5)), Is.True);
 				Assert.That(result.IsCanceled, Is.True);
 				Assert.That(result.IsTimeoutRejected(), Is.False);
 				Assert.That(result.FailedReason, Is.Not.EqualTo(PolicyResultFailedReason.Timeout));
 				Assert.That(result.Errors.OfType<TimeoutRejectedException>(), Is.Empty);
 				AssertNoInnerMarkerAnywhere(result);
 			}
+			started.Dispose();
+			cancellationIssued.Dispose();
 		}
 
 		[Test]
@@ -581,9 +669,9 @@ namespace PoliNorError.Tests
 		{
 			var policy = new TimeoutPolicy(ShortTimeout);
 
-			var result = await policy.HandleAsync(_ =>
+			var result = await policy.HandleAsync(ct =>
 			{
-				Thread.Sleep(300);
+				WaitForDeadlineCancellation(ct);
 				return Task.CompletedTask;
 			});
 
@@ -596,10 +684,10 @@ namespace PoliNorError.Tests
 		{
 			var policy = new TimeoutPolicy(ShortTimeout);
 
-			var result = await policy.HandleAsync<int>(_ =>
+			var result = await policy.HandleAsync<int>(ct =>
 			{
-				Thread.Sleep(300);
-				return Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_task => 42);
+				WaitForDeadlineCancellation(ct);
+				return new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
 			});
 
 			AssertTimeoutResultShape(result, ShortTimeout);
@@ -628,10 +716,8 @@ namespace PoliNorError.Tests
 				Assert.That(result.CriticalError, Is.Null);
 				AssertNoInnerMarkerAnywhere(result);
 
-				Thread.Sleep(100);
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
+				await Task.Delay(50);
+				ForceGc();
 				Assert.That(unobservedArgs, Is.Null);
 			}
 			finally
@@ -783,9 +869,7 @@ namespace PoliNorError.Tests
 				Assert.That(timeout.IsTimeoutRejected(), Is.True);
 
 				await Task.Delay(300);
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
+				ForceGc();
 				Assert.That(unobservedArgs, Is.Null);
 			}
 			finally
@@ -837,29 +921,48 @@ namespace PoliNorError.Tests
 			try
 			{
 				var policy = new TimeoutPolicy(TimeSpan.FromMilliseconds(100));
-				var tasks = Enumerable.Range(0, 10).Select(i => Task.Run(() => i % 2 == 0
-					? policy.Handle<int>(() => i)
-					: policy.Handle<int>(() =>
-					{
-						Thread.Sleep(400);
-						return i;
-					}))).ToArray();
-
-				var results = await Task.WhenAll(tasks);
-				for (int i = 0; i < results.Length; i++)
+				var release = new ManualResetEventSlim(false);
+				var slowDelegatesFinished = new CountdownEvent(5);
+				try
 				{
-					if (i % 2 == 0)
+					var tasks = Enumerable.Range(0, 10).Select(i => Task.Run(() => i % 2 == 0
+						? policy.Handle<int>(() => i)
+						: policy.Handle<int>(() =>
+						{
+							try
+							{
+								release.Wait(TimeSpan.FromSeconds(10));
+								return i;
+							}
+							finally
+							{
+								slowDelegatesFinished.Signal();
+							}
+						}))).ToArray();
+
+					var results = await Task.WhenAll(tasks);
+					for (int i = 0; i < results.Length; i++)
 					{
-						Assert.That(results[i].IsSuccess, Is.True, $"index {i}");
-						Assert.That(results[i].Result, Is.EqualTo(i));
-						Assert.That(results[i].IsTimeoutRejected(), Is.False);
+						if (i % 2 == 0)
+						{
+							Assert.That(results[i].IsSuccess, Is.True, $"index {i}");
+							Assert.That(results[i].Result, Is.EqualTo(i));
+							Assert.That(results[i].IsTimeoutRejected(), Is.False);
+						}
+						else
+						{
+							Assert.That(results[i].IsTimeoutRejected(), Is.True, $"index {i}");
+							Assert.That(results[i].Result, Is.EqualTo(default(int)));
+							AssertNoInnerMarkerAnywhere(results[i]);
+						}
 					}
-					else
-					{
-						Assert.That(results[i].IsTimeoutRejected(), Is.True, $"index {i}");
-						Assert.That(results[i].Result, Is.EqualTo(default(int)));
-						AssertNoInnerMarkerAnywhere(results[i]);
-					}
+				}
+				finally
+				{
+					release.Set();
+					slowDelegatesFinished.Wait(TimeSpan.FromSeconds(5));
+					release.Dispose();
+					slowDelegatesFinished.Dispose();
 				}
 			}
 			finally
