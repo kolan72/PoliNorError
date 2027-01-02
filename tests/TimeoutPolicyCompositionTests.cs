@@ -11,6 +11,45 @@ namespace PoliNorError.Tests
 	{
 		private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(60);
 
+		private sealed class SyncDelegateGate : IDisposable
+		{
+			private readonly ManualResetEventSlim _release = new ManualResetEventSlim(false);
+			private readonly CountdownEvent _completed;
+
+			public SyncDelegateGate(int expectedBlocks = 1)
+			{
+				_completed = new CountdownEvent(expectedBlocks);
+			}
+
+			public void BlockUntilReleased()
+			{
+				try
+				{
+					_release.Wait(TimeSpan.FromSeconds(10));
+				}
+				finally
+				{
+					_completed.Signal();
+				}
+			}
+
+			public void ReleaseAndWait()
+			{
+				_release.Set();
+				Assert.That(_completed.Wait(TimeSpan.FromSeconds(5)), Is.True,
+					"Abandoned delegate did not finish after release.");
+			}
+
+			public void Dispose()
+			{
+				_release.Set();
+				_completed.Dispose();
+				_release.Dispose();
+			}
+		}
+
+		private static TimeSpan GenerousTimeout() => TimeSpan.FromSeconds(10);
+
 		[Test]
 		public void Should_OuterRetry_ReRun_Delegate_And_Receive_Public_TimeoutRejectedException_When_Inner_TimesOut()
 		{
@@ -18,18 +57,23 @@ namespace PoliNorError.Tests
 			var outer = new TimeoutPolicy(ShortTimeout)
 				.Then(new RetryPolicy(1).WithWait(TimeSpan.Zero));
 
-			var result = outer.Handle(() =>
+			using (var gate = new SyncDelegateGate(2))
 			{
-				attempts++;
-				Thread.Sleep(300);
-			});
+				var result = outer.Handle(() =>
+				{
+					Interlocked.Increment(ref attempts);
+					gate.BlockUntilReleased();
+				});
 
-			Assert.That(attempts, Is.EqualTo(2));
-			Assert.That(result.IsFailed, Is.True);
-			Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
-			Assert.That(result.IsTimeoutRejected(), Is.False);
-			Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(2));
-			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+				gate.ReleaseAndWait();
+
+				Assert.That(attempts, Is.EqualTo(2));
+				Assert.That(result.IsFailed, Is.True);
+				Assert.That(result.FailedReason, Is.EqualTo(PolicyResultFailedReason.PolicyProcessorFailed));
+				Assert.That(result.IsTimeoutRejected(), Is.False);
+				Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(2));
+				Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+			}
 		}
 
 		[Test]
@@ -39,13 +83,17 @@ namespace PoliNorError.Tests
 			var outer = new TimeoutPolicy(ShortTimeout)
 				.Then(new FallbackPolicy().WithFallbackAction(() => fallbackRan = true));
 
-			var result = outer.Handle(() => Thread.Sleep(300));
+			using (var gate = new SyncDelegateGate())
+			{
+				var result = outer.Handle(() => gate.BlockUntilReleased());
+				gate.ReleaseAndWait();
 
-			Assert.That(fallbackRan, Is.True);
-			Assert.That(result.IsTimeoutRejected(), Is.False);
-			Assert.That(result.IsFailed, Is.False);
-			Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(1));
-			Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+				Assert.That(fallbackRan, Is.True);
+				Assert.That(result.IsTimeoutRejected(), Is.False);
+				Assert.That(result.IsFailed, Is.False);
+				Assert.That(result.Errors.OfType<TimeoutRejectedException>().Count(), Is.EqualTo(1));
+				Assert.That(result.Errors.OfType<TimeoutRejectedExceptionInner>(), Is.Empty);
+			}
 		}
 
 		[Test]
@@ -79,34 +127,53 @@ namespace PoliNorError.Tests
 				.WithWait(TimeSpan.Zero)
 				.Then(new TimeoutPolicy(ShortTimeout));
 
-			var result = outer.Handle(() =>
+			using (var gate = new SyncDelegateGate())
 			{
-				attempts++;
-				Thread.Sleep(300);
-			});
+				var result = outer.Handle(() =>
+				{
+					Interlocked.Increment(ref attempts);
+					gate.BlockUntilReleased();
+				});
 
-			Assert.That(result.IsTimeoutRejected(), Is.True);
-			Assert.That(attempts, Is.EqualTo(1));
+				gate.ReleaseAndWait();
+
+				Assert.That(result.IsTimeoutRejected(), Is.True);
+				Assert.That(attempts, Is.EqualTo(1));
+			}
 		}
 
 		[Test]
-		public void Should_Continue_Sequential_Chain_After_Timeout()
+		public async Task Should_Continue_Sequential_Chain_After_Timeout()
 		{
 			int calls = 0;
+			var firstCallStarted = new ManualResetEventSlim(false);
 			var collection = PolicyCollection.Create(new TimeoutPolicy(ShortTimeout), new SimplePolicy());
 
-			var result = collection.HandleDelegate(() =>
+			using (var gate = new SyncDelegateGate())
+			using (firstCallStarted)
 			{
-				calls++;
-				Thread.Sleep(300);
-			});
+				var handleTask = Task.Run(() => collection.HandleDelegate(() =>
+				{
+					if (Interlocked.Increment(ref calls) == 1)
+					{
+						firstCallStarted.Set();
+						gate.BlockUntilReleased();
+					}
+				}));
 
-			Assert.That(calls, Is.EqualTo(2));
-			Assert.That(result.PolicyDelegateResults.Count(), Is.EqualTo(2));
-			Assert.That(result.PolicyDelegatesUnused, Is.Empty);
+				Assert.That(firstCallStarted.Wait(TimeSpan.FromSeconds(5)), Is.True,
+					"The timed-out delegate did not start.");
 
-			var timeoutResult = result.PolicyDelegateResults.First().Result;
-			Assert.That(timeoutResult.IsTimeoutRejected(), Is.True);
+				var result = await handleTask;
+				gate.ReleaseAndWait();
+
+				Assert.That(calls, Is.EqualTo(2));
+				Assert.That(result.PolicyDelegateResults.Count(), Is.EqualTo(2));
+				Assert.That(result.PolicyDelegatesUnused, Is.Empty);
+
+				var timeoutResult = result.PolicyDelegateResults.First().Result;
+				Assert.That(timeoutResult.IsTimeoutRejected(), Is.True);
+			}
 		}
 
 		[Test]
@@ -134,18 +201,22 @@ namespace PoliNorError.Tests
 		[Test]
 		public void Should_Fail_Pipeline_Step_With_Timeout_Sync()
 		{
-			Func<int, string> func = i =>
+			using (var gate = new SyncDelegateGate())
 			{
-				Thread.Sleep(300);
-				return i.ToString();
-			};
+				Func<int, string> func = i =>
+				{
+					gate.BlockUntilReleased();
+					return i.ToString();
+				};
 
-			var pipeline = PipelineFuncBuilder.StartWith(func, new TimeoutPolicy(ShortTimeout)).Build();
-			var result = pipeline(42, CancellationToken.None);
+				var pipeline = PipelineFuncBuilder.StartWith(func, new TimeoutPolicy(ShortTimeout)).Build();
+				var result = pipeline(42, CancellationToken.None);
+				gate.ReleaseAndWait();
 
-			Assert.That(result.IsFailed, Is.True);
-			Assert.That(result.Result, Is.EqualTo(default(string)));
-			Assert.That(result.FailedPolicyResult.IsTimeoutRejected(), Is.True);
+				Assert.That(result.IsFailed, Is.True);
+				Assert.That(result.Result, Is.EqualTo(default(string)));
+				Assert.That(result.FailedPolicyResult.IsTimeoutRejected(), Is.True);
+			}
 		}
 
 		[Test]
@@ -188,10 +259,14 @@ namespace PoliNorError.Tests
 			Assert.That(defaultNamed.PolicyName, Is.EqualTo("TimeoutPolicy"));
 
 			var named = new TimeoutPolicy(ShortTimeout).WithPolicyName("Deadline");
-			var result = named.Handle(() => Thread.Sleep(300));
+			using (var gate = new SyncDelegateGate())
+			{
+				var result = named.Handle(() => gate.BlockUntilReleased());
+				gate.ReleaseAndWait();
 
-			Assert.That(result.PolicyName, Is.EqualTo("Deadline"));
-			Assert.That(result.IsTimeoutRejected(), Is.True);
+				Assert.That(result.PolicyName, Is.EqualTo("Deadline"));
+				Assert.That(result.IsTimeoutRejected(), Is.True);
+			}
 		}
 
 		[Test]
@@ -242,7 +317,5 @@ namespace PoliNorError.Tests
 				}
 			});
 		}
-
-		private static TimeSpan GenerousTimeout() => TimeSpan.FromSeconds(10);
 	}
 }
