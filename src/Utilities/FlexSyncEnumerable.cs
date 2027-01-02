@@ -25,6 +25,13 @@ namespace PoliNorError
 			_inner.AddRange(collection);
 		}
 
+		// Replaces the first occurrence of <paramref name="expected"/> with <paramref name="replacement"/>.
+		// Returns false (a no-op) when the expected value is not present.
+		public bool Replace(T expected, T replacement)
+		{
+			return _inner.Replace(expected, replacement);
+		}
+
 		public IEnumerator<T> GetEnumerator() => _inner.GetEnumerator();
 		IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -39,6 +46,16 @@ namespace PoliNorError
 			public int Count => _inner.Count;
 			public void Add(T t) => _inner.Add(t);
 			public void AddRange(IEnumerable<T> collection) => _inner.AddRange(collection);
+			public bool Replace(T expected, T replacement)
+			{
+				var index = _inner.IndexOf(expected);
+				if (index < 0)
+				{
+					return false;
+				}
+				_inner[index] = replacement;
+				return true;
+			}
 			public IEnumerator<T> GetEnumerator() => _inner.GetEnumerator();
 			IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 		}
@@ -54,11 +71,25 @@ namespace PoliNorError
 			public int Count => _inner.Count;
 			public void Add(T t) => _inner.Add(t);
 			public void AddRange(IEnumerable<T> collection) => _inner.AddRange(collection);
+			public bool Replace(T expected, T replacement)
+			{
+				var list = (IList<T>)_inner;
+				var index = list.IndexOf(expected);
+				if (index < 0)
+				{
+					return false;
+				}
+				list[index] = replacement;
+				return true;
+			}
 			public IEnumerator<T> GetEnumerator() => ((IList<T>)_inner).GetEnumerator();
 			IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 		}
 
-		internal interface IWrapper : ICanAddOneAndRange, IReadOnlyCollection<T> { }
+		internal interface IWrapper : ICanAddOneAndRange, IReadOnlyCollection<T>
+		{
+			bool Replace(T expected, T replacement);
+		}
 
 		internal interface ICanAddOneAndRange
 		{
