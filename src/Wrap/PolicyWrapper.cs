@@ -28,6 +28,6 @@ namespace PoliNorError
 
 		internal abstract void Handle();
 
-		internal IEnumerable<PolicyDelegateResult> PolicyDelegateResults => _policyHandledResults.ToList();
+		internal IEnumerable<PolicyDelegateResult> GetPolicyDelegateResultsSnapshot() => _policyHandledResults.ToList();
 	}
 }

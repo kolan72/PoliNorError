@@ -29,6 +29,6 @@ namespace PoliNorError
 
 		internal abstract Task<T> HandleAsync(CancellationToken token);
 
-		internal IEnumerable<PolicyDelegateResult<T>> PolicyDelegateResults => _policyHandledResults.ToList();
+		internal IEnumerable<PolicyDelegateResult<T>> GetPolicyDelegateResultsSnapshot() => _policyHandledResults.ToList();
 	}
 }
